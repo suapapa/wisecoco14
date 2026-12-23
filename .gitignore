@@ -1,0 +1,31 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Swift / Xcode
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.dSYM.zip
+*.dSYM
+
+# Rust
+target/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local certs / secrets / captures
+*.p12
+*.cer
+*.pem
+.signing-identity
+logs/
+*.log
