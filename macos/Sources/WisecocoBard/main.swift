@@ -117,9 +117,11 @@ final class DaemonController: @unchecked Sendable {
         }
         do {
             try ipcServer.start()
-            print("[wisecoco-bard] IPC listening at \(ipcServer.socketPath)")
+            print("[wisecoco-bard] IPC listening at \(ipcServer.socketPath) (pid=\(getpid()))")
+            fflush(stdout)
         } catch {
-            print("[wisecoco-bard] WARNING: IPC bind failed: \(error)")
+            fputs("[wisecoco-bard] ERROR: \(error.localizedDescription)\n", stderr)
+            exit(1)
         }
 
         hidManager.onReportCount = { [weak self] count in

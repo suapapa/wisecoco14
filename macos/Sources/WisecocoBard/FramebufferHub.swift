@@ -6,7 +6,12 @@ import TouchCore
 /// Double-buffered POSIX shared-memory framebuffer (`BGRA8888`) shared between
 /// IPC clients and `ExclusiveMetalSurface` (or future Tier 3A `RemoteUsbFbBackend`).
 final class FramebufferHub: @unchecked Sendable {
-    static let defaultNames = ["/wisecoco_bar_fb_0", "/wisecoco_bar_fb_1"]
+    // Keep names short (< 31 bytes PSHMNAMLEN on macOS) and scoped to this daemon's PID
+    // so separate instances never overwrite or unlink each other's shared memory.
+    private let shmNames: [String] = {
+        let pid = getpid()
+        return ["/wisecoco_\(pid)_fb0", "/wisecoco_\(pid)_fb1"]
+    }()
 
     private(set) var spec: FramebufferSpec?
     private var fds: [Int32] = []
@@ -38,7 +43,7 @@ final class FramebufferHub: @unchecked Sendable {
         var mapped: [UnsafeMutableRawPointer] = []
 
         do {
-            for name in Self.defaultNames {
+            for name in shmNames {
                 shm_unlink(name)
                 let fd = wisecoco_shm_open_create(name, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
                 guard fd >= 0 else {
@@ -66,7 +71,7 @@ final class FramebufferHub: @unchecked Sendable {
             for i in 0..<mapped.count {
                 munmap(mapped[i], size)
                 close(openedFDs[i])
-                shm_unlink(Self.defaultNames[i])
+                shm_unlink(shmNames[i])
             }
             throw error
         }
@@ -79,7 +84,7 @@ final class FramebufferHub: @unchecked Sendable {
             height: height,
             bytesPerRow: bytesPerRow,
             format: format,
-            shmNames: Self.defaultNames
+            shmNames: shmNames
         )
         self.spec = newSpec
         return newSpec
@@ -105,7 +110,7 @@ final class FramebufferHub: @unchecked Sendable {
         }
         fds.removeAll()
         if spec != nil {
-            for name in Self.defaultNames {
+            for name in shmNames {
                 shm_unlink(name)
             }
         }

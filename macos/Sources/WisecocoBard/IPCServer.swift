@@ -4,9 +4,21 @@ import TouchCore
 
 /// Unix Domain Socket IPC server (chmod 0600) for wisecoco-ctl, menu bar UI, and Tier 2 clients.
 final class IPCServer: @unchecked Sendable {
+    enum StartError: LocalizedError {
+        case alreadyRunning(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .alreadyRunning(let path):
+                return "Another wisecoco-bard instance is already running for \(path)"
+            }
+        }
+    }
+
     let socketPath: String
     var onRequest: ((IPCMessage) -> IPCMessage)?
 
+    private var lockFD: Int32 = -1
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "dev.wisecoco.bar.ipc")
@@ -29,11 +41,31 @@ final class IPCServer: @unchecked Sendable {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
+
+        // Acquire an exclusive non-blocking lock before touching `socketPath` so a second
+        // daemon never unlinks a live socket or steals the seized HID device.
+        let lockPath = "\(socketPath).lock"
+        let lfd = open(lockPath, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+        guard lfd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if flock(lfd, LOCK_EX | LOCK_NB) != 0 {
+            let e = errno
+            close(lfd)
+            if e == EWOULDBLOCK || e == EAGAIN {
+                throw StartError.alreadyRunning(socketPath)
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
+        }
+        lockFD = lfd
+
         unlink(socketPath)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            let e = errno
+            releaseLock()
+            throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
         }
 
         var addr = sockaddr_un()
@@ -41,6 +73,7 @@ final class IPCServer: @unchecked Sendable {
         let bytes = Array(socketPath.utf8CString)
         guard bytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
             close(fd)
+            releaseLock()
             throw CocoaError(.fileWriteInvalidFileName)
         }
         withUnsafeMutableBytes(of: &addr.sun_path) { raw in
@@ -55,6 +88,7 @@ final class IPCServer: @unchecked Sendable {
         guard bindRes == 0 else {
             let e = errno
             close(fd)
+            releaseLock()
             throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EADDRINUSE)
         }
 
@@ -62,6 +96,8 @@ final class IPCServer: @unchecked Sendable {
         guard listen(fd, 16) == 0 else {
             let e = errno
             close(fd)
+            unlink(socketPath)
+            releaseLock()
             throw POSIXError(POSIXErrorCode(rawValue: e) ?? .EIO)
         }
 
@@ -79,6 +115,7 @@ final class IPCServer: @unchecked Sendable {
     func stop() {
         acceptSource?.cancel()
         acceptSource = nil
+        var hadSocket = false
         queue.sync {
             for (_, s) in clientSources { s.cancel() }
             clientSources.removeAll()
@@ -87,9 +124,21 @@ final class IPCServer: @unchecked Sendable {
             if listenFD >= 0 {
                 close(listenFD)
                 listenFD = -1
+                hadSocket = true
             }
         }
-        unlink(socketPath)
+        if hadSocket {
+            unlink(socketPath)
+        }
+        releaseLock()
+    }
+
+    private func releaseLock() {
+        if lockFD >= 0 {
+            flock(lockFD, LOCK_UN)
+            close(lockFD)
+            lockFD = -1
+        }
     }
 
     func broadcastTouch(_ frame: TouchFrame) {
