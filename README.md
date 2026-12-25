@@ -62,7 +62,10 @@ swift test --package-path macos
 # 터미널 1: 데몬 실행 (--seize 권장: Option 우회 시에도 WindowServer 터치 숨김 방지)
 ./macos/.build/debug/wisecoco-bard --seize
 
-# 터미널 2: Python SHM 더블버퍼 + 멀티터치 리플 데모 (외부 의존성 없음)
+# 터미널 2-A: Rust SHM 더블버퍼 + 멀티터치 리플 데모 (권장, ~53 fps)
+cargo run --manifest-path examples/rust_fb_client/Cargo.toml --release
+
+# 터미널 2-B: Python SHM 더블버퍼 + 멀티터치 리플 데모 (외부 의존성 없음, ~27 fps)
 python3 examples/python_fb_client/demo_client.py
 ```
 일반 확장 모니터 모드로 복귀:
@@ -102,5 +105,6 @@ wisecoco14/
 │   │   └── WisecocoCtl/                  # 진단·제어 CLI
 │   └── Tests/TouchCoreTests/             # 단위 테스트 (실기기 858B 디스크립터 포함, 9/9 통과)
 └── examples/
-    └── python_fb_client/demo_client.py   # Tier 2 POSIX SHM + 멀티터치 리플 데모 클라이언트
+    ├── python_fb_client/demo_client.py   # Tier 2 POSIX SHM 데모 (Python stdlib)
+    └── rust_fb_client/                   # Tier 2 POSIX SHM 데모 & gaksi 연동 기반 (Rust)
 ```
