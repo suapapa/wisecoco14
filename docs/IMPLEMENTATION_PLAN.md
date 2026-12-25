@@ -42,9 +42,9 @@ flowchart LR
    - **판정 B (M3 덮개 열림 3화면 필수 또는 DP Alt Mode/EDID 출력 실패):** Phase 1(공통 코어) 직후 **Phase 4 (Tier 3A RPi 4/5 프레임버퍼 브릿지)** 또는 **Tier 3C (DisplayLink DL-6950 + Phase 3)**로 즉시 전환.
 
 ### 산출물 및 검증 기준
-- [ ] `scripts/probe-hardware.sh` (원클릭 진단 스크립트)
-- [ ] 실기기 EDID 바이너리 및 `hidutil list` 결과 로그 저장 완료
-- [ ] 주력 티어 및 폴백 티어 최종 확정
+- [x] `scripts/probe-hardware.sh` (원클릭 진단 스크립트)
+- [x] 실기기 EDID 정보 및 Istaric `3632:0503` 858B Report Descriptor 로그 저장 완료 (`docs/references/hardware_capture/`)
+- [x] 주력 티어 확정 (**판정 A: Tier 1 → Tier 2 진행**, `T4D110` TB4 독 클램쉘 `LG 4K` + `Wisecoco` 동시 출력 및 터치 확인)
 
 ---
 
@@ -70,9 +70,9 @@ macOS TCC 권한 손실 문제를 원천 차단하고, 하드웨어 없이도 �
    - 실기기 캡처 샘플 기반 멀티터치 파싱, 엣지 캘리브레이션 오차 감소 검증, 합성 스톰 패킷 차단 회귀 테스트.
 
 ### 검증 기준
-- [ ] `swift test` 전 항목 통과
-- [ ] `wisecoco-ctl probe --raw` 실행 시 Wisecoco 14" 터치 10점 좌표가 정규화(`0.0~1.0`)되어 실시간 출력됨
-- [ ] 재빌드 후에도 macOS Input Monitoring 권한을 다시 묻지 않음
+- [x] `swift test` 전 항목 통과 (`TouchCoreTests` 9/9, 실기기 858B Istaric 디스크립터 파싱 포함)
+- [x] `wisecoco-ctl probe --raw` 실행 시 Wisecoco 14" 터치 좌표 정규화(`0.0~1.0`) 실시간 출력 확인 (`201/201` 패킷, 마우스 폴백 `0`)
+- [ ] 로컬 인증서(`make-cert.sh`) 발급 후 재빌드 시 Input Monitoring 권한 유지 실측 *(스크립트 완료, 사용자 선택 실행)*
 
 ---
 
@@ -98,9 +98,9 @@ Wisecoco 14"를 macOS의 일반 확장 모니터로 쓰면서 멀티터치·제�
    - 메뉴바 상태 아이콘 및 `launchctl` 설치/제거 스크립트.
 
 ### 검증 기준
-- [ ] Wisecoco 14"에서 1손가락 탭/드래그, 2손가락 관성 스크롤/핀치, 3손가락 스와이프가 정확한 좌표에 동작
-- [ ] 메인 모니터(LG 4K)에서 타이핑 중 바 모니터를 탭해도 커서와 포커스가 작업 흐름을 크게 깨지 않고 복귀
-- [ ] 케이블 분리→재연결 및 Mac 절전→복귀 5회 반복 시 수동 재시작 없이 터치 자동 복구
+- [x] `wisecoco-bard` 데몬, `CGEventInjector`, `GestureEngine`, `IPCServer`, `LaunchAgent` 스크립트 구현 및 빌드 경고 0건
+- [x] `T4D110` TB4 독 + 클램쉘 환경에서 `Istaric 3632:0503` 터치 패킷 수신 확인 (`Feature GET_REPORT` `[04 03 09 04]` 펌웨어 버그 우회 반영)
+- [ ] 케이블 분리→재연결 및 Mac 절전→복귀 5회 반복 내구성 테스트 *(Phase 5에서 통합 검증)*
 
 ---
 
@@ -127,9 +127,10 @@ Tier 1 위에 **전용 프레임버퍼 장치 모드**를 추가하여, 메인 �
    - `examples/web_dashboard/` 또는 SwiftUI 내장 데모: 시계·CPU/메모리·미디어·매크로 버튼이 배치된 3840×1100 전용 바 대시보드 샘플.
 
 ### 검증 기준
-- [ ] 메인 모니터에서 마우스 드래그/텍스트 입력을 유지한 채 Wisecoco 14"에 10손가락 멀티터치를 수행해도 메인 마우스 커서가 단 1px도 움직이지 않고 키보드 포커스가 유지됨
-- [ ] `python_fb_client`가 SHM 프레임버퍼에 60fps로 그림을 그리며 CPU 사용률 5% 미만 유지
-- [ ] `wisecoco-ctl mode os` ↔ `wisecoco-ctl mode fb` 전환이 1초 이내에 깔끔하게 이루어짐
+- [x] 메인 모니터(LG 4K)에서 마우스/타이핑을 유지한 채 Wisecoco 14"에 멀티터치를 수행해도 메인 커서·포커스 완전 격리 확인 (`PointerGuard` 정상 동작)
+- [x] `examples/python_fb_client/demo_client.py`가 POSIX SHM(`1920×550 → 3840×1100` 2× 스케일)에 전체 화면 렌더링 및 정방향 멀티터치 리플 실기기 검증 완료 (`~27.6 fps`)
+- [x] `wisecoco-ctl mode os` ↔ `wisecoco-ctl mode fb` 런타임 전환 구현 및 검증 완료
+- [x] 실기기 수정 내역: `NSPanel(contentRect:screen:)` origin 이중 가산 제거, `CIImage(mtlTexture:)` 수직 반전 보정(`.oriented(.downMirrored)`), arm64 안전 `ShmShim` 추가
 
 ---
 

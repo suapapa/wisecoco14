@@ -1,0 +1,209 @@
+import AppKit
+import CoreGraphics
+import CoreImage
+import Foundation
+import Metal
+import QuartzCore
+import TouchCore
+
+/// Borderless, non-activating Metal overlay panel pinned pixel-accurately to Wisecoco's display bounds.
+/// Uploads only dirty rectangles from POSIX SHM `BGRA8888` buffers and presents via `CAMetalLayer`.
+@MainActor
+final class ExclusiveMetalSurface {
+    private var panel: NSPanel?
+    private var metalLayer: CAMetalLayer?
+    private var device: MTLDevice?
+    private var commandQueue: MTLCommandQueue?
+    private var ciContext: CIContext?
+    private var texture: MTLTexture?
+    private var textureWidth: Int = 0
+    private var textureHeight: Int = 0
+    private var isVisible = false
+
+    init() {
+        let dev = MTLCreateSystemDefaultDevice()
+        self.device = dev
+        self.commandQueue = dev?.makeCommandQueue()
+        self.ciContext = dev.map { CIContext(mtlDevice: $0) }
+    }
+
+    func show(on display: MatchedDisplay) {
+        ensureAppInitialized()
+
+        guard let targetScreen = screen(for: display.id) else {
+            print("[wisecoco-bard] ExclusiveMetalSurface: NSScreen not found for display \(display.id)")
+            return
+        }
+
+        if panel == nil {
+            // Do NOT pass `screen: targetScreen` together with `targetScreen.frame` —
+            // AppKit adds `screen.frame.origin` to `contentRect.origin`, shifting the panel off-screen!
+            let p = NSPanel(
+                contentRect: targetScreen.frame,
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            p.setFrame(targetScreen.frame, display: true)
+            p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 1)
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            p.isOpaque = true
+            p.backgroundColor = NSColor(red: 0.05, green: 0.06, blue: 0.09, alpha: 1.0)
+            p.hasShadow = false
+            p.ignoresMouseEvents = true
+            p.hidesOnDeactivate = false
+            p.titleVisibility = .hidden
+
+            let layer = CAMetalLayer()
+            layer.device = device
+            layer.pixelFormat = .bgra8Unorm
+            layer.framebufferOnly = false
+            layer.frame = CGRect(origin: .zero, size: targetScreen.frame.size)
+            layer.contentsScale = targetScreen.backingScaleFactor
+            layer.drawableSize = CGSize(
+                width: targetScreen.frame.width * targetScreen.backingScaleFactor,
+                height: targetScreen.frame.height * targetScreen.backingScaleFactor
+            )
+
+            let view = NSView(frame: CGRect(origin: .zero, size: targetScreen.frame.size))
+            view.wantsLayer = true
+            view.layer = layer
+            p.contentView = view
+
+            self.panel = p
+            self.metalLayer = layer
+        } else {
+            reposition(on: targetScreen)
+        }
+
+        panel?.setFrame(targetScreen.frame, display: true)
+        panel?.orderFrontRegardless()
+        isVisible = true
+        let actualFrame = panel?.frame ?? .zero
+        print("[wisecoco-bard] ExclusiveMetalSurface shown on CG=\(display.boundsDescription) AppKit=\(actualFrame) scale=\(targetScreen.backingScaleFactor)")
+        fflush(stdout)
+    }
+
+    func hide() {
+        panel?.orderOut(nil)
+        isVisible = false
+    }
+
+    func repositionIfNeeded(on display: MatchedDisplay) {
+        guard isVisible, let targetScreen = screen(for: display.id) else { return }
+        reposition(on: targetScreen)
+    }
+
+    func present(
+        from shmPointer: UnsafeRawPointer,
+        spec: FramebufferSpec,
+        dirtyRects: [DirtyRect]
+    ) {
+        guard isVisible,
+              let device,
+              let commandQueue,
+              let metalLayer else {
+            return
+        }
+
+        // Recreate staging texture if client framebuffer dimensions changed
+        if texture == nil || textureWidth != spec.width || textureHeight != spec.height {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm,
+                width: spec.width,
+                height: spec.height,
+                mipmapped: false
+            )
+            desc.usage = [.shaderRead]
+            desc.storageMode = .shared
+            guard let tex = device.makeTexture(descriptor: desc) else { return }
+            texture = tex
+            textureWidth = spec.width
+            textureHeight = spec.height
+        }
+
+        guard let texture else { return }
+
+        let rectsToUpload: [DirtyRect]
+        if dirtyRects.isEmpty {
+            rectsToUpload = [DirtyRect(x: 0, y: 0, width: spec.width, height: spec.height)]
+        } else {
+            rectsToUpload = DirtyRectMerger.merge(dirtyRects, boundsWidth: spec.width, boundsHeight: spec.height)
+        }
+
+        for r in rectsToUpload {
+            let offset = r.y * spec.bytesPerRow + r.x * 4
+            let region = MTLRegionMake2D(r.x, r.y, r.width, r.height)
+            texture.replace(
+                region: region,
+                mipmapLevel: 0,
+                withBytes: shmPointer.advanced(by: offset),
+                bytesPerRow: spec.bytesPerRow
+            )
+        }
+
+        guard let drawable = metalLayer.nextDrawable(),
+              let cmdBuf = commandQueue.makeCommandBuffer(),
+              let blit = cmdBuf.makeBlitCommandEncoder() else {
+            return
+        }
+
+        let dstTex = drawable.texture
+        if dstTex.width == texture.width && dstTex.height == texture.height {
+            blit.copy(
+                from: texture,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
+                to: dstTex,
+                destinationSlice: 0,
+                destinationLevel: 0,
+                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+            )
+            blit.endEncoding()
+        } else {
+            blit.endEncoding()
+            // Scale cleanly (e.g. 1920x550 -> 3840x1100) using nearest-neighbor/linear copy fallback via CoreImage
+            let ciImage = CIImage(mtlTexture: texture, options: [.colorSpace: CGColorSpaceCreateDeviceRGB()])
+            if let img = ciImage, let ciContext {
+                // CIImage(mtlTexture:) treats texture row 0 as bottom-left; flip vertically
+                // so BGRA row 0 stays at the top edge of the screen.
+                let flipped = img.oriented(.downMirrored)
+                let sx = CGFloat(dstTex.width) / CGFloat(texture.width)
+                let sy = CGFloat(dstTex.height) / CGFloat(texture.height)
+                let scaled = flipped.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+                let bounds = CGRect(x: 0, y: 0, width: dstTex.width, height: dstTex.height)
+                ciContext.render(scaled, to: dstTex, commandBuffer: cmdBuf, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
+            }
+        }
+
+        cmdBuf.present(drawable)
+        cmdBuf.commit()
+    }
+
+    private func ensureAppInitialized() {
+        if NSApp == nil {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            app.finishLaunching()
+        }
+    }
+
+    private func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
+        NSScreen.screens.first { screen in
+            let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return num?.uint32Value == displayID
+        }
+    }
+
+    private func reposition(on targetScreen: NSScreen) {
+        panel?.setFrame(targetScreen.frame, display: true)
+        metalLayer?.frame = CGRect(origin: .zero, size: targetScreen.frame.size)
+        metalLayer?.contentsScale = targetScreen.backingScaleFactor
+        metalLayer?.drawableSize = CGSize(
+            width: targetScreen.frame.width * targetScreen.backingScaleFactor,
+            height: targetScreen.frame.height * targetScreen.backingScaleFactor
+        )
+    }
+}

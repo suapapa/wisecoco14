@@ -2,47 +2,105 @@
 
 **Wisecoco 14" 바 형 터치 모니터 (`3840×1100 @ 60Hz`, USB-C)**를 Apple Silicon macOS에서 **멀티터치 포함**으로 사용하기 위한 통합 드라이버 · 전용 프레임버퍼 서비스 데몬 프로젝트입니다.
 
-일반 macOS 확장 모니터 + 멀티터치 모드(**Tier 1**)뿐만 아니라, 메인 마우스 커서를 전혀 방해하지 않는 전용 서페이스 데몬 모드(**Tier 2**), 그리고 Apple M3 외장 디스플레이 수 제한이나 DP Alt Mode/EDID 호환 실패 같은 최악의 경우를 대비한 **비모니터 하드웨어 프레임버퍼 장치 + 전용 서비스 데몬(Tier 3A)** 구조까지 하나의 통합 아키텍처로 설계했습니다.
+일반 macOS 확장 모니터 + 멀티터치 모드(**Tier 1**)뿐만 아니라, 메인 마우스 커서와 포커스를 전혀 방해하지 않는 전용 Metal 프레임버퍼 데몬 모드(**Tier 2**), 그리고 최악의 경우(M3 덮개 열림 + 외장 2대 등)를 대비한 **비모니터 하드웨어 프레임버퍼 브릿지(Tier 3A)** 구조까지 하나의 통합 아키텍처로 설계·구현하고 있습니다.
 
 ---
 
-## 핵심 조사 결과 요약
+## 현재 진행 상태 (2026-12-25)
 
-1. **하드웨어 확인 (`BOE NV140XTM`, `R140U01T`):**
-   - `3840×1100 @ 60Hz` (283 PPI, CVT-RB 픽셀 클럭 ~282.89 MHz), Full-Featured USB-C (DP Alt Mode + USB 2.0 터치 + 전원) + 보조 전원 USB-C (`5V/2A`) + Mini-HDMI.
-   - 오픈소스(`kashmeister/mactouch`) 실기기 검증 기준 터치 컨트롤러는 **ILITEK `222a:0001` (10점 멀티터치 HID 디지타이저)**입니다. macOS 기본 드라이버는 이 장치를 점유만 하고 터치를 무시합니다.
-2. **현재 호스트(MacBook Air M3 `Mac15,12`, macOS 27.2.1) 핵심 제약:**
-   - Base M3 MacBook Air는 **덮개 열림 시 외장 1대**, **클램쉘(덮개 닫힘) 시 외장 2대**까지 네이티브 출력 가능합니다.
-   - 기존 `LG HDR 4K`와 함께 **노트북 화면을 연 채로 3화면**을 쓰려면 네이티브 DP Alt Mode만으로는 물리적 한계에 부딪히므로 **Tier 3A(Linux SBC 프레임버퍼 브릿지)** 또는 **Tier 3C(DisplayLink DL-6950 + Tier 2 데몬)**가 실질적 해법이 됩니다.
-3. **물리적 프레임버퍼 제약:**
-   - Wisecoco 14" 자체는 DP Alt Mode / HDMI 영상 입력 전용이며 네이티브 USB Bulk 프레임버퍼 모드가 없습니다. 또한 저가 `libusb` USB-HDMI 동글(`MS9132`, `FL2000`)은 `1920×1080` 상한 때문에 `3840×1100` 출력이 불가합니다.
-   - 따라서 최악의 경우 **네이티브 `3840×1100@60Hz` 비모니터 프레임버퍼**를 달성하는 최적 경로는 **Raspberry Pi 4/5 USB-C NCM Gadget + Linux DRM/KMS + `evdev` 멀티터치 브릿지(Tier 3A)**입니다.
-
----
-
-## 문서 구조
-
-| 문서 | 설명 |
-|---|---|
-| [docs/DESIGN.md](docs/DESIGN.md) | 통합 3단계 아키텍처(Tier 1 / 2 / 3A), `TouchCore` 파이프라인, `IPC`/`SHM`/`WFB1` 프로토콜 명세, TCC·코드사이닝·상태머신 설계 |
-| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Phase 0(실기기 프로브 & Go/No-Go) ~ Phase 5(안정화/패키징) 단계별 구현 로드맵 및 리스크 레지스터 |
-| [docs/references/INDEX.md](docs/references/INDEX.md) | 인터넷 수집 자료 전체 인덱스 및 오프라인 저장된 오픈소스 원문 목록 |
-| [docs/references/01_hardware_wisecoco14.md](docs/references/01_hardware_wisecoco14.md) | Wisecoco 14" 패널(`NV140XTM`) 제원, EDID/타이밍, ILITEK `222a:0001`, M3 MacBook Air 제약 |
-| [docs/references/02_macos_hid_touch_protocol.md](docs/references/02_macos_hid_touch_protocol.md) | USB HID Digitizer(`0x0D`) 규격, `IOHIDManager`/`Seize`/`IOUSBHost` 전략, macOS 27.2 TCC & 서명 주의점 |
-| [docs/references/03_macos_display_and_oss_survey.md](docs/references/03_macos_display_and_oss_survey.md) | `MacTouch`, `EdgeCompanion`, `edge-starter`, `TouchRemap`, `Touch-Up`, `BetterDisplay`, `DeskPad` 비교 분석 |
-| [docs/references/04_framebuffer_fallback_research.md](docs/references/04_framebuffer_fallback_research.md) | 최악의 경우 비모니터 프레임버퍼 대안 심층 비교 (RPi 4/5 USB-C Gadget, MS9132/FL2000 `libusb`, DisplayLink DL-6950) |
+| 단계 | 상태 | 주요 성과 |
+|---|---|---|
+| **Phase 0: 실기기 프로브 & Go/No-Go** | 완료 | **`Wisecoco 3840×1100@60Hz`** 출력 및 **`T4D110` TB4 독 클램쉘(`LG 4K` + `Wisecoco`)** 동시 출력 확인. 터치 컨트롤러는 **`Istaric 3632:0503`**(리포트 `0x22` 10점 하이브리드)로 실측 확정. |
+| **Phase 1: 기반 & `TouchCore` / 진단 CLI** | 완료 | SwiftPM(`Swift 6`) 워크스페이스, 858B 실기기 디스크립터 파서, 18점 캘리브레이션, 스톰 필터, `WFB1` 프로토콜, `wisecoco-ctl probe [--raw]` 구현 및 검증 (`201/201` 패킷 정상). |
+| **Phase 2: Tier 1 (`wisecoco-bard` 데몬)** | 완료 | `IOHIDManager` 단일 소유권, `GestureEngine`(탭/더블탭/우클릭/드래그/스크롤/핀치/스와이프), `CGEvent` 주입 + 포인터 원위치 복귀, Unix Socket IPC, LaunchAgent 스크립트. |
+| **Phase 3: Tier 2 (전용 Metal FB + `PointerGuard`)** | **완료** | POSIX SHM 더블버퍼(`BGRA8888`), 보더리스 `NSPanel`+`CAMetalLayer` Dirty Rect 렌더링(`1920×550 → 3840×1100` 2× 스케일), 커서 완전 격리(`Option` 임시 우회), Python 데모 클라이언트 실기기 검증 완료. |
+| **Phase 4 (조건부 폴백): Tier 3A RPi 4/5 브릿지** | 대기 | 설계·`WFB1` 프레이밍 완료. 덮개 열림 3화면 필요 시 착수. |
+| **Phase 5: 내구성·메뉴바 앱·패키징** | 예정 | 절전/웨이크/핫플러그 장기 검증, 메뉴바 앱(`WisecocoBarMenu`), DDC/CI(선택). |
 
 ---
 
-## 다음 단계 (Phase 0 실기기 확인)
+## 핵심 실기기 조사 결과
 
-실제 Wisecoco 14"를 MacBook Air M3에 USB-C로 연결한 뒤 아래 명령으로 하드웨어 상태를 먼저 캡처합니다:
+1. **디스플레이 (`Wisecoco`, `vendor=0x2613`, `model=0x2023`):**
+   - `3840×1100 @ 60.00Hz` 네이티브 출력 (`MaxTotalPixelRate=282.89 MHz`, `MaxBpc=10`).
+   - `MacBook Air M3` **클램쉘 모드 + `T4D110` TB4 독**에서 `LG HDR 4K` (`2560×1440` HiDPI) + `Wisecoco` (`3840×1100` LoDPI) **동시 출력 및 터치 정상 동작 확인**.
+2. **실기기 터치 컨트롤러 (`Istaric 3632:0503`):**
+   - 오픈소스 조사 기준 예상했던 ILITEK `222a:0001`이 아니라, 실기기는 **`Istaric 3632:0503`** (USB 1.1 12Mbps, 내장 허브 `1a40:0801` 경유, serial=`20240527`).
+   - `Report ID 0x22` 하이브리드 멀티터치(패킷당 5슬롯, 최대 10점) + `0x23` 마우스 컬렉션 동시 선언.
+   - **펌웨어 특이사항:** `GET_REPORT(Feature 0x02/0x05)` 응답으로 `[04 03 09 04]`(USB LANGID `0x0409`)가 반환되므로, `wisecoco-bard`는 `3632:0503` 감지 시 기본적으로 `GET_REPORT(Feature)`를 생략합니다(`--init-mt` 지정 시 디스크립터 규격 `[05 03 00]`만 전송).
 
+---
+
+## 빠른 실행 가이드
+
+### 빌드 & 단위 테스트
 ```bash
-system_profiler SPDisplaysDataType
-ioreg -lw0 | grep -iE "IODisplayEDID|DisplayProductID|DisplayVendorID|AppleATCDPAltModePort"
-hidutil list
-ioreg -p IOUSB -l -w 0 | grep -E "USB Product Name|USB Vendor Name|idVendor|idProduct"
+swift test --package-path macos
+./scripts/build-app.sh debug
+```
+*(재빌드 후 TCC 권한을 유지하려면 `./scripts/make-cert.sh`를 1회 실행합니다.)*
+
+### 1) 하드웨어 / 원시 터치 진단 (`wisecoco-ctl`)
+```bash
+./macos/.build/debug/wisecoco-ctl probe
+./macos/.build/debug/wisecoco-ctl probe --raw --duration 15
 ```
 
-확인된 결과(M3 클램쉘/덮개 열림 운용 여부, `3840×1100` 출력 여부, 실제 터치 컨트롤러 `VID:PID`)에 따라 [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)의 **Phase 1(공통 코어 + 진단 CLI)**부터 착수합니다.
+### 2) Tier 1: 일반 확장 모니터 + 멀티터치 데몬 (`wisecoco-bard`)
+```bash
+./macos/.build/debug/wisecoco-bard --seize
+```
+다른 터미널에서 제어:
+```bash
+./macos/.build/debug/wisecoco-ctl status
+./macos/.build/debug/wisecoco-ctl watch-touch
+./macos/.build/debug/wisecoco-ctl pause    # 일시정지 / resume 재개
+```
+
+### 3) Tier 2: 커서 무간섭 전용 Metal 프레임버퍼 데모
+```bash
+# 터미널 1: 데몬 실행 (--seize 권장: Option 우회 시에도 WindowServer 터치 숨김 방지)
+./macos/.build/debug/wisecoco-bard --seize
+
+# 터미널 2: Python SHM 더블버퍼 + 멀티터치 리플 데모 (외부 의존성 없음)
+python3 examples/python_fb_client/demo_client.py
+```
+일반 확장 모니터 모드로 복귀:
+```bash
+./macos/.build/debug/wisecoco-ctl mode os
+```
+
+### 4) `LaunchAgent` 자동 실행 등록 / 해제
+```bash
+./scripts/install-agent.sh debug
+./scripts/uninstall-agent.sh
+```
+
+---
+
+## 프로젝트 구조
+
+```text
+wisecoco14/
+├── README.md
+├── docs/
+│   ├── DESIGN.md                         # 통합 3단계 아키텍처 & 프로토콜 설계서
+│   ├── IMPLEMENTATION_PLAN.md            # 단계별 구현 로드맵 및 완료 현황
+│   └── references/                       # 하드웨어/HID/OSS 조사 및 실기기 캡처(PHASE0_REPORT.md)
+├── scripts/
+│   ├── probe-hardware.sh                 # Phase 0 원클릭 하드웨어 프로브
+│   ├── make-cert.sh                      # 로컬 코드사이닝 인증서 생성
+│   ├── build-app.sh                      # Swift 빌드 + 코드사이닝
+│   ├── install-agent.sh                  # LaunchAgent 등록
+│   └── uninstall-agent.sh                # LaunchAgent 해제
+├── macos/                                # SwiftPM 워크스페이스 (Swift 6)
+│   ├── Package.swift
+│   ├── Sources/
+│   │   ├── ShmShim/                      # arm64 ABI 안전 POSIX shm_open C shim
+│   │   ├── TouchCore/                    # 파서, 18점 캘리브레이션, 스톰 필터, 제스처, IPC, WFB1
+│   │   ├── WisecocoBard/                 # 데몬 (HID, CGEvent, Metal FB, PointerGuard, IPC)
+│   │   └── WisecocoCtl/                  # 진단·제어 CLI
+│   └── Tests/TouchCoreTests/             # 단위 테스트 (실기기 858B 디스크립터 포함, 9/9 통과)
+└── examples/
+    └── python_fb_client/demo_client.py   # Tier 2 POSIX SHM + 멀티터치 리플 데모 클라이언트
+```
