@@ -16,7 +16,9 @@ final class IPCServer: @unchecked Sendable {
     }
 
     let socketPath: String
-    var onRequest: ((IPCMessage) -> IPCMessage)?
+    /// Async request handler invoked on `queue`; call `reply` from any queue to send the response.
+    /// Avoids blocking `queue` on `DispatchQueue.main.sync`, preventing AB-BA deadlock during SIGINT/SIGTERM.
+    var onRequest: ((IPCMessage, @escaping @Sendable (IPCMessage) -> Void) -> Void)?
 
     private var lockFD: Int32 = -1
     private var listenFD: Int32 = -1
@@ -117,7 +119,10 @@ final class IPCServer: @unchecked Sendable {
         acceptSource = nil
         var hadSocket = false
         queue.sync {
-            for (_, s) in clientSources { s.cancel() }
+            for (fd, s) in clientSources {
+                shutdown(fd, SHUT_RDWR)
+                s.cancel()
+            }
             clientSources.removeAll()
             clientBuffers.removeAll()
             subscribers.removeAll()
@@ -190,8 +195,16 @@ final class IPCServer: @unchecked Sendable {
                     send(.ack("subscribed"), to: fd)
                     continue
                 }
-                let reply = onRequest?(msg) ?? .error("unhandled")
-                send(reply, to: fd)
+                if let onRequest {
+                    onRequest(msg) { [weak self] reply in
+                        self?.queue.async { [weak self] in
+                            guard let self, self.clientSources[fd] != nil else { return }
+                            self.send(reply, to: fd)
+                        }
+                    }
+                } else {
+                    send(.error("unhandled"), to: fd)
+                }
             } catch {
                 send(.error("decode error"), to: fd)
                 disconnect(fd)

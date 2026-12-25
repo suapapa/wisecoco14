@@ -109,10 +109,13 @@ final class DaemonController: @unchecked Sendable {
         }
         applyModeSideEffects()
 
-        ipcServer.onRequest = { [weak self] msg in
-            guard let self else { return .error("daemon stopping") }
-            return DispatchQueue.main.sync {
-                self.handleIPC(msg)
+        ipcServer.onRequest = { [weak self] msg, reply in
+            guard let self else {
+                reply(.error("daemon stopping"))
+                return
+            }
+            DispatchQueue.main.async {
+                reply(self.handleIPC(msg))
             }
         }
         do {
