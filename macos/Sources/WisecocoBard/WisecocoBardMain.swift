@@ -64,12 +64,14 @@ final class DaemonController: @unchecked Sendable {
     private let ipcServer: IPCServer
     private let framebufferHub = FramebufferHub()
     private let pointerGuard = PointerGuard()
+    private let layoutIsolator = DisplayLayoutIsolator()
     private var exclusiveSurface: ExclusiveMetalSurface?
     private let verbose: Bool
     private var currentDisplay: MatchedDisplay?
     private var loggedFirstFrame = false
     private var isScreenLocked = false
     private var isSystemAsleep = false
+    private var isRearrangingDisplay = false
     private var reconfigRegistered = false
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var pendingWorkItems: [DispatchWorkItem] = []
@@ -178,6 +180,7 @@ final class DaemonController: @unchecked Sendable {
         MainActor.assumeIsolated {
             exclusiveSurface?.hide()
         }
+        restoreDisplayIfNeeded()
         framebufferHub.releaseAll()
         hidManager.stop()
         ipcServer.stop()
@@ -288,10 +291,10 @@ final class DaemonController: @unchecked Sendable {
         fflush(stdout)
         refreshDisplay(forceReposition: true)
         scheduleDelayed(0.5) { [weak self] in
-            self?.refreshDisplay(forceReposition: true)
+            self?.refreshDisplay(forceReposition: true, ensureIsolated: true)
         }
         scheduleDelayed(1.5) { [weak self] in
-            self?.refreshDisplay(forceReposition: true)
+            self?.refreshDisplay(forceReposition: true, ensureIsolated: true)
         }
         scheduleDelayed(3.0) { [weak self] in
             self?.hidManager.reinitFeatureReports()
@@ -314,7 +317,7 @@ final class DaemonController: @unchecked Sendable {
             fflush(stdout)
             refreshDisplay(forceReposition: true)
             scheduleDelayed(0.5) { [weak self] in
-                self?.refreshDisplay(forceReposition: true)
+                self?.refreshDisplay(forceReposition: true, ensureIsolated: true)
             }
             scheduleDelayed(1.5) { [weak self] in
                 self?.refreshDisplay(forceReposition: true)
@@ -323,8 +326,10 @@ final class DaemonController: @unchecked Sendable {
     }
 
     private func handleDisplayChange(reason: String) {
+        if isRearrangingDisplay { return }
         let prev = currentDisplay
-        refreshDisplay(forceReposition: true)
+        let idChanged = (prev?.id != DisplayMatcher.match(profile: profile)?.id)
+        refreshDisplay(forceReposition: true, ensureIsolated: idChanged)
         if prev != currentDisplay {
             print("[wisecoco-bard] display changed (\(reason)): \(prev?.boundsDescription ?? "none") -> \(currentDisplay?.boundsDescription ?? "none")")
             fflush(stdout)
@@ -334,8 +339,30 @@ final class DaemonController: @unchecked Sendable {
         }
     }
 
-    private func refreshDisplay(forceReposition: Bool = false) {
-        currentDisplay = DisplayMatcher.match(profile: profile)
+    private func isolateDisplayIfNeeded(_ display: MatchedDisplay) -> MatchedDisplay {
+        guard !isRearrangingDisplay else { return display }
+        isRearrangingDisplay = true
+        defer { isRearrangingDisplay = false }
+        return layoutIsolator.isolate(display: display) ?? display
+    }
+
+    private func restoreDisplayIfNeeded() {
+        guard !isRearrangingDisplay else { return }
+        isRearrangingDisplay = true
+        defer { isRearrangingDisplay = false }
+        if let restored = layoutIsolator.restore(display: currentDisplay) {
+            currentDisplay = restored
+            status.displayID = restored.id
+            status.displayBounds = restored.boundsDescription
+        }
+    }
+
+    private func refreshDisplay(forceReposition: Bool = false, ensureIsolated: Bool = false) {
+        var matched = DisplayMatcher.match(profile: profile)
+        if status.mode == .exclusiveFB, ensureIsolated, let d = matched, !isScreenLocked && !isSystemAsleep && !d.isAsleep {
+            matched = isolateDisplayIfNeeded(d)
+        }
+        currentDisplay = matched
         status.displayID = currentDisplay?.id
         status.displayBounds = currentDisplay?.boundsDescription
         if status.mode == .exclusiveFB {
@@ -358,7 +385,7 @@ final class DaemonController: @unchecked Sendable {
     }
 
     private func applyModeSideEffects() {
-        refreshDisplay(forceReposition: true)
+        refreshDisplay(forceReposition: true, ensureIsolated: status.mode == .exclusiveFB)
         if status.mode == .exclusiveFB, let display = currentDisplay {
             let canGuard = !isScreenLocked && !isSystemAsleep && !display.isAsleep
             MainActor.assumeIsolated {
@@ -371,6 +398,7 @@ final class DaemonController: @unchecked Sendable {
             MainActor.assumeIsolated {
                 exclusiveSurface?.hide()
             }
+            restoreDisplayIfNeeded()
         }
     }
 

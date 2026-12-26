@@ -8,11 +8,15 @@ import Foundation
 /// Metal rendering or compositor stalls can never block system mouse movement.
 final class PointerGuard: @unchecked Sendable {
     private let stateLock = NSLock()
+    private let warpQueue = DispatchQueue(label: "dev.wisecoco.bar.pointer-guard.warp", qos: .userInteractive)
     private var _isActive = false
     private var _isSuspended = false
     private var _blockedBounds: CGRect = .zero
+    private var _allowedBounds: [CGRect] = []
     private var _lastAllowedPoint: CGPoint = .zero
     private var _hasAlternateDisplay = true
+    private var _warpPending = false
+    private var _pendingWarpPoint: CGPoint = .zero
 
     private var tapThread: Thread?
     private var tapRunLoop: CFRunLoop?
@@ -38,11 +42,13 @@ final class PointerGuard: @unchecked Sendable {
     }
 
     func start(blocking bounds: CGRect) {
-        let altDisplayExists = Self.hasActiveDisplayOutside(bounds)
-        let fallback = Self.pickSafePoint(avoiding: bounds, current: CGEvent(source: nil)?.location)
+        let allowed = Self.allowedDisplayBounds(excluding: bounds)
+        let altDisplayExists = !allowed.isEmpty
+        let fallback = Self.pickSafePoint(avoiding: bounds, allowed: allowed, current: CGEvent(source: nil)?.location)
 
         stateLock.lock()
         _blockedBounds = bounds
+        _allowedBounds = allowed
         _hasAlternateDisplay = altDisplayExists
         _lastAllowedPoint = fallback
         _isActive = true
@@ -80,14 +86,16 @@ final class PointerGuard: @unchecked Sendable {
     }
 
     func updateBounds(_ bounds: CGRect) {
-        let altDisplayExists = Self.hasActiveDisplayOutside(bounds)
+        let allowed = Self.allowedDisplayBounds(excluding: bounds)
+        let altDisplayExists = !allowed.isEmpty
         let cursor = CGEvent(source: nil)?.location
 
         stateLock.lock()
         _blockedBounds = bounds
+        _allowedBounds = allowed
         _hasAlternateDisplay = altDisplayExists
-        if bounds.contains(_lastAllowedPoint) || !Self.pointIsOnAnyActiveDisplay(_lastAllowedPoint) {
-            _lastAllowedPoint = Self.pickSafePoint(avoiding: bounds, current: cursor)
+        if bounds.contains(_lastAllowedPoint) || !Self.point(_lastAllowedPoint, isInsideAny: allowed) {
+            _lastAllowedPoint = Self.pickSafePoint(avoiding: bounds, allowed: allowed, current: cursor)
         }
         let shouldEnable = _isActive && !_isSuspended && altDisplayExists
         let hasTap = (tap != nil)
@@ -108,9 +116,11 @@ final class PointerGuard: @unchecked Sendable {
         _isSuspended = suspended
         if !suspended {
             let bounds = _blockedBounds
-            _hasAlternateDisplay = Self.hasActiveDisplayOutside(bounds)
-            if bounds.contains(_lastAllowedPoint) || !Self.pointIsOnAnyActiveDisplay(_lastAllowedPoint) {
-                _lastAllowedPoint = Self.pickSafePoint(avoiding: bounds, current: CGEvent(source: nil)?.location)
+            let allowed = Self.allowedDisplayBounds(excluding: bounds)
+            _allowedBounds = allowed
+            _hasAlternateDisplay = !allowed.isEmpty
+            if bounds.contains(_lastAllowedPoint) || !Self.point(_lastAllowedPoint, isInsideAny: allowed) {
+                _lastAllowedPoint = Self.pickSafePoint(avoiding: bounds, allowed: allowed, current: CGEvent(source: nil)?.location)
             }
         }
         let shouldEnable = _isActive && !_isSuspended && _hasAlternateDisplay
@@ -155,6 +165,7 @@ final class PointerGuard: @unchecked Sendable {
         let mask: CGEventMask = (1 << CGEventType.mouseMoved.rawValue)
             | (1 << CGEventType.leftMouseDragged.rawValue)
             | (1 << CGEventType.rightMouseDragged.rawValue)
+            | (1 << CGEventType.otherMouseDragged.rawValue)
 
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         guard let port = CGEvent.tapCreate(
@@ -220,6 +231,9 @@ final class PointerGuard: @unchecked Sendable {
 
     private func handleEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            let reason = (type == .tapDisabledByTimeout) ? "timeout" : "userInput"
+            print("[wisecoco-bard] WARNING: PointerGuard tap disabled (\(reason)); re-enabling")
+            fflush(stdout)
             stateLock.lock()
             let port = tap
             let shouldEnable = _isActive && !_isSuspended && _hasAlternateDisplay && !stopRequested
@@ -238,6 +252,7 @@ final class PointerGuard: @unchecked Sendable {
         stateLock.lock()
         let active = _isActive && !_isSuspended && _hasAlternateDisplay && !stopRequested
         let bounds = _blockedBounds
+        let allowed = _allowedBounds
         let fallback = _lastAllowedPoint
         stateLock.unlock()
 
@@ -247,7 +262,10 @@ final class PointerGuard: @unchecked Sendable {
 
         let loc = event.location
         if bounds.contains(loc) {
-            CGWarpMouseCursorPosition(fallback)
+            let safe = Self.clampToAllowed(fallback, allowed: allowed)
+            // Never call CGWarpMouseCursorPosition synchronously inside the event tap callback:
+            // WindowServer IPC stalls here can block pointer input and trip tap timeouts.
+            scheduleWarp(to: safe)
             return nil
         } else {
             stateLock.lock()
@@ -255,6 +273,26 @@ final class PointerGuard: @unchecked Sendable {
             stateLock.unlock()
         }
         return Unmanaged.passUnretained(event)
+    }
+
+    private func scheduleWarp(to point: CGPoint) {
+        stateLock.lock()
+        _pendingWarpPoint = point
+        let shouldDispatch = !_warpPending
+        _warpPending = true
+        stateLock.unlock()
+
+        guard shouldDispatch else { return }
+        warpQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let target = self._pendingWarpPoint
+            self._warpPending = false
+            let shouldWarp = self._isActive && !self._isSuspended && self._hasAlternateDisplay && !self.stopRequested
+            self.stateLock.unlock()
+            guard shouldWarp else { return }
+            CGWarpMouseCursorPosition(target)
+        }
     }
 
     private func applyTapEnabled(_ enable: Bool) {
@@ -281,25 +319,34 @@ final class PointerGuard: @unchecked Sendable {
         return ids.map { CGDisplayBounds($0) }
     }
 
-    private static func hasActiveDisplayOutside(_ blocked: CGRect) -> Bool {
+    private static func allowedDisplayBounds(excluding blocked: CGRect) -> [CGRect] {
         let displays = activeDisplayBounds()
-        if displays.isEmpty { return false }
-        return displays.contains { rect in
+        return displays.filter { rect in
             // Treat a display as alternate if its center lies outside the blocked panel bounds.
             let center = CGPoint(x: rect.midX, y: rect.midY)
             return !blocked.contains(center)
         }
     }
 
-    private static func pointIsOnAnyActiveDisplay(_ pt: CGPoint) -> Bool {
-        activeDisplayBounds().contains { $0.contains(pt) }
+    private static func point(_ pt: CGPoint, isInsideAny rects: [CGRect]) -> Bool {
+        rects.contains { $0.contains(pt) }
     }
 
-    private static func pickSafePoint(avoiding blocked: CGRect, current: CGPoint?) -> CGPoint {
-        if let current, !blocked.contains(current), pointIsOnAnyActiveDisplay(current) {
-            return current
+    private static func clampToAllowed(_ pt: CGPoint, allowed: [CGRect]) -> CGPoint {
+        guard let target = allowed.first(where: { $0.contains(pt) }) ?? allowed.first else {
+            return pt
         }
-        if let other = activeDisplayBounds().first(where: { !blocked.contains(CGPoint(x: $0.midX, y: $0.midY)) }) {
+        let inset = min(2.0, min(target.width, target.height) / 4.0)
+        let x = min(max(pt.x, target.minX + inset), target.maxX - inset)
+        let y = min(max(pt.y, target.minY + inset), target.maxY - inset)
+        return CGPoint(x: x, y: y)
+    }
+
+    private static func pickSafePoint(avoiding blocked: CGRect, allowed: [CGRect], current: CGPoint?) -> CGPoint {
+        if let current, !blocked.contains(current), point(current, isInsideAny: allowed) {
+            return clampToAllowed(current, allowed: allowed)
+        }
+        if let other = allowed.first {
             return CGPoint(x: other.midX, y: other.midY)
         }
         return CGPoint(x: max(0, blocked.origin.x - 2), y: max(0, blocked.origin.y + blocked.height / 2))
