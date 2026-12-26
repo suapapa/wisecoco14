@@ -277,7 +277,16 @@ stateDiagram-v2
 - **소켓 보안:** Unix Domain Socket은 사용자 홈 하위 디렉터리(`0700`)에 생성하며, Tier 3A TCP 링크는 USB-NCM 포인트투포인트 링크로컬 인터페이스(`169.254.14.0/30`)에만 바인딩해 외부 Wi-Fi/LAN 노출을 원천 차단한다.
 - **안전한 종료(`SIGTERM`/`SIGINT`):** Seize한 모든 HID 장치 정상 해제(`IOHIDDeviceClose`), 포인터 가드 `CGEventTap` 해제, SHM 언링크.
 
-### 6.3 DDC/CI 안전 가드레일 (선택 기능)
+### 6.3 잠금·절전·디스플레이 재구성 내구성 (Tier 2)
+- **전용 스레드 `PointerGuard`:** `CGEventTap`을 메인 런루프에서 분리해 `.userInteractive` 전용 백그라운드 `RunLoop` 스레드에서 실행한다. `ExclusiveMetalSurface.present(...)`의 텍스처 업로드나 `CAMetalLayer.nextDrawable()` 대기가 발생해도 시스템 마우스 입력이 블로킹되지 않도록 보장한다.
+- **안전한 커서 복귀 경계 검사:** `blockedBounds` 바깥에 다른 활성 디스플레이가 존재할 때만 차단을 활성화하고, `lastAllowedPoint`가 차단 영역 내부이거나 비활성 좌표가 되면 유효한 다른 디스플레이 중심으로 자동 재설정한다(단일 디스플레이 전환 중 커서 갇힘 방지).
+- **수명주기 이벤트 동기화:** `CGDisplayRegisterReconfigurationCallback`, `NSApplication.didChangeScreenParametersNotification`, `NSWorkspace` 슬립/웨이크 알림, `com.apple.screenIsLocked` / `com.apple.screenIsUnlocked` 분산 알림을 구독한다.
+  - 잠금/절전 중에는 `PointerGuard` 이벤트 탭과 `fb_commit` 프레임 프레젠트를 일시 중지해 잠금 화면 및 컴포지터 충돌을 방지한다.
+  - 해제/웨이크/디스플레이 재구성 시 지연 재시도(`+0.4~1.5s`)로 `NSPanel` 프레임·`contentView`·`metalLayer` 스케일 및 `PointerGuard` 경계를 재정렬하고, 웨이크 후 `+3s/+8s` 시점에 `HIDTouchManager.reinitFeatureReports()`를 호출한다.
+- **오버레이 프레임 클램핑 방지 & 자가 복구:** `UnconstrainedPanel`(`constrainFrameRect` 무변경)을 사용해 잠금 전환 중 AppKit이 패널을 다른 모서리로 밀어내지 않도록 하고, `present(...)` 시점에도 대상 `NSScreen`과 프레임 불일치가 있으면 자동 재정렬한다.
+- **클라이언트 커밋 절감:** 전용 프레임버퍼 클라이언트는 빈/정적 터치 프레임마다 전체 `3840×1100` 버퍼를 재렌더링·커밋하지 않고, 눌림 상태·리플·플래시 등 실제 시각 변화가 있을 때만 `fb_commit`을 전송한다.
+
+### 6.4 DDC/CI 안전 가드레일 (선택 기능)
 - Apple Silicon `IOAVService` 기반 DDC/CI는 밝기(`VCP 0x10`)와 화이트밸런스(`VCP 0x14/0x16/0x18/0x1A`)만 허용 목록(allowlist)으로 제한한다.
 - 전원(`0xD6`), 입력 전환(`0x60`), 공장초기화(`0x04`) 코드는 패널 벽돌/먹통 위험이 있으므로 **절대 전송 금지**한다.
 - `IOAVService` 미지원(HDMI 어댑터/DisplayLink/Tier 3A) 환경에서는 자동으로 소프트웨어 오버레이 디밍으로 폴백한다.

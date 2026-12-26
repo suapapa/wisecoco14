@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -67,6 +68,20 @@ final class DaemonController: @unchecked Sendable {
     private let verbose: Bool
     private var currentDisplay: MatchedDisplay?
     private var loggedFirstFrame = false
+    private var isScreenLocked = false
+    private var isSystemAsleep = false
+    private var reconfigRegistered = false
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var pendingWorkItems: [DispatchWorkItem] = []
+
+    private static let displayReconfigCallback: CGDisplayReconfigurationCallBack = { _, flags, userInfo in
+        guard let userInfo else { return }
+        if flags.contains(.beginConfigurationFlag) { return }
+        let controller = Unmanaged<DaemonController>.fromOpaque(userInfo).takeUnretainedValue()
+        DispatchQueue.main.async {
+            controller.handleDisplayChange(reason: "cg_reconfig")
+        }
+    }
 
     init(
         socketPath: String,
@@ -107,6 +122,7 @@ final class DaemonController: @unchecked Sendable {
         MainActor.assumeIsolated {
             self.exclusiveSurface = ExclusiveMetalSurface()
         }
+        registerLifecycleObservers()
         applyModeSideEffects()
 
         ipcServer.onRequest = { [weak self] msg, reply in
@@ -157,6 +173,7 @@ final class DaemonController: @unchecked Sendable {
     }
 
     func stop() {
+        unregisterLifecycleObservers()
         pointerGuard.stop()
         MainActor.assumeIsolated {
             exclusiveSurface?.hide()
@@ -166,24 +183,188 @@ final class DaemonController: @unchecked Sendable {
         ipcServer.stop()
     }
 
-    private func refreshDisplay() {
+    private func registerLifecycleObservers() {
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        if CGDisplayRegisterReconfigurationCallback(Self.displayReconfigCallback, userInfo) == .success {
+            reconfigRegistered = true
+        }
+
+        let appCenter = NotificationCenter.default
+        observers.append((
+            appCenter,
+            appCenter.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleDisplayChange(reason: "screen_params")
+            }
+        ))
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            observers.append((
+                wsCenter,
+                wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.handleSleep(reason: name.rawValue)
+                }
+            ))
+        }
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            observers.append((
+                wsCenter,
+                wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.handleWake(reason: name.rawValue)
+                }
+            ))
+        }
+
+        let distCenter = DistributedNotificationCenter.default()
+        observers.append((
+            distCenter,
+            distCenter.addObserver(
+                forName: Notification.Name("com.apple.screenIsLocked"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleScreenLock(locked: true)
+            }
+        ))
+        observers.append((
+            distCenter,
+            distCenter.addObserver(
+                forName: Notification.Name("com.apple.screenIsUnlocked"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.handleScreenLock(locked: false)
+            }
+        ))
+    }
+
+    private func unregisterLifecycleObservers() {
+        for item in pendingWorkItems {
+            item.cancel()
+        }
+        pendingWorkItems.removeAll()
+
+        if reconfigRegistered {
+            let userInfo = Unmanaged.passUnretained(self).toOpaque()
+            CGDisplayRemoveReconfigurationCallback(Self.displayReconfigCallback, userInfo)
+            reconfigRegistered = false
+        }
+
+        for (center, token) in observers {
+            center.removeObserver(token)
+        }
+        observers.removeAll()
+    }
+
+    private func scheduleDelayed(_ delay: TimeInterval, _ block: @escaping @Sendable () -> Void) {
+        pendingWorkItems.removeAll { $0.isCancelled }
+        var itemRef: DispatchWorkItem?
+        let item = DispatchWorkItem { [weak self] in
+            if let ref = itemRef {
+                self?.pendingWorkItems.removeAll { $0 === ref }
+            }
+            block()
+        }
+        itemRef = item
+        pendingWorkItems.append(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func handleSleep(reason: String) {
+        isSystemAsleep = true
+        gestureEngine.reset()
+        pointerGuard.setSuspended(true)
+        print("[wisecoco-bard] system/screen sleep (\(reason)); suspending PointerGuard and frame presents")
+        fflush(stdout)
+    }
+
+    private func handleWake(reason: String) {
+        isSystemAsleep = false
+        print("[wisecoco-bard] system/screen wake (\(reason)); scheduling display & HID recovery")
+        fflush(stdout)
+        refreshDisplay(forceReposition: true)
+        scheduleDelayed(0.5) { [weak self] in
+            self?.refreshDisplay(forceReposition: true)
+        }
+        scheduleDelayed(1.5) { [weak self] in
+            self?.refreshDisplay(forceReposition: true)
+        }
+        scheduleDelayed(3.0) { [weak self] in
+            self?.hidManager.reinitFeatureReports()
+            self?.refreshDisplay(forceReposition: true)
+        }
+        scheduleDelayed(8.0) { [weak self] in
+            self?.hidManager.reinitFeatureReports()
+        }
+    }
+
+    private func handleScreenLock(locked: Bool) {
+        isScreenLocked = locked
+        if locked {
+            gestureEngine.reset()
+            pointerGuard.setSuspended(true)
+            print("[wisecoco-bard] screen locked; suspending PointerGuard and frame presents")
+            fflush(stdout)
+        } else {
+            print("[wisecoco-bard] screen unlocked; restoring surface and PointerGuard")
+            fflush(stdout)
+            refreshDisplay(forceReposition: true)
+            scheduleDelayed(0.5) { [weak self] in
+                self?.refreshDisplay(forceReposition: true)
+            }
+            scheduleDelayed(1.5) { [weak self] in
+                self?.refreshDisplay(forceReposition: true)
+            }
+        }
+    }
+
+    private func handleDisplayChange(reason: String) {
+        let prev = currentDisplay
+        refreshDisplay(forceReposition: true)
+        if prev != currentDisplay {
+            print("[wisecoco-bard] display changed (\(reason)): \(prev?.boundsDescription ?? "none") -> \(currentDisplay?.boundsDescription ?? "none")")
+            fflush(stdout)
+        }
+        scheduleDelayed(0.4) { [weak self] in
+            self?.refreshDisplay(forceReposition: false)
+        }
+    }
+
+    private func refreshDisplay(forceReposition: Bool = false) {
         currentDisplay = DisplayMatcher.match(profile: profile)
         status.displayID = currentDisplay?.id
         status.displayBounds = currentDisplay?.boundsDescription
-        if let display = currentDisplay, status.mode == .exclusiveFB {
-            pointerGuard.updateBounds(display.bounds)
-            MainActor.assumeIsolated {
-                exclusiveSurface?.repositionIfNeeded(on: display)
+        if status.mode == .exclusiveFB {
+            if let display = currentDisplay {
+                let canGuard = !isScreenLocked && !isSystemAsleep && !display.isAsleep
+                MainActor.assumeIsolated {
+                    exclusiveSurface?.repositionIfNeeded(on: display, force: forceReposition)
+                }
+                if !pointerGuard.isRunning && canGuard {
+                    pointerGuard.setSuspended(false)
+                    pointerGuard.start(blocking: display.bounds)
+                } else {
+                    pointerGuard.updateBounds(display.bounds)
+                    pointerGuard.setSuspended(!canGuard)
+                }
+            } else {
+                pointerGuard.setSuspended(true)
             }
         }
     }
 
     private func applyModeSideEffects() {
-        refreshDisplay()
+        refreshDisplay(forceReposition: true)
         if status.mode == .exclusiveFB, let display = currentDisplay {
+            let canGuard = !isScreenLocked && !isSystemAsleep && !display.isAsleep
             MainActor.assumeIsolated {
                 exclusiveSurface?.show(on: display)
             }
+            pointerGuard.setSuspended(!canGuard)
             pointerGuard.start(blocking: display.bounds)
         } else {
             pointerGuard.stop()
@@ -282,7 +463,7 @@ final class DaemonController: @unchecked Sendable {
                   let ptr = framebufferHub.bufferPointer(index: bufferIdx) else {
                 return .error("invalid framebuffer slot or not acquired")
             }
-            if status.mode == .exclusiveFB {
+            if status.mode == .exclusiveFB && !isScreenLocked && !isSystemAsleep {
                 MainActor.assumeIsolated {
                     exclusiveSurface?.present(from: ptr, spec: spec, dirtyRects: rects)
                 }

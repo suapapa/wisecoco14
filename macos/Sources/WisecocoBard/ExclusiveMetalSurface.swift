@@ -6,6 +6,14 @@ import Metal
 import QuartzCore
 import TouchCore
 
+/// Borderless panel that refuses AppKit's automatic frame clamping during lock/unlock or
+/// display rearrangement transitions so it stays pinned pixel-accurately to Wisecoco.
+private final class UnconstrainedPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 /// Borderless, non-activating Metal overlay panel pinned pixel-accurately to Wisecoco's display bounds.
 /// Uploads only dirty rectangles from POSIX SHM `BGRA8888` buffers and presents via `CAMetalLayer`.
 @MainActor
@@ -18,6 +26,7 @@ final class ExclusiveMetalSurface {
     private var texture: MTLTexture?
     private var textureWidth: Int = 0
     private var textureHeight: Int = 0
+    private var currentDisplayID: CGDirectDisplayID?
     private var isVisible = false
 
     init() {
@@ -35,10 +44,11 @@ final class ExclusiveMetalSurface {
             return
         }
 
+        currentDisplayID = display.id
         if panel == nil {
             // Do NOT pass `screen: targetScreen` together with `targetScreen.frame` —
             // AppKit adds `screen.frame.origin` to `contentRect.origin`, shifting the panel off-screen!
-            let p = NSPanel(
+            let p = UnconstrainedPanel(
                 contentRect: targetScreen.frame,
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
@@ -66,6 +76,7 @@ final class ExclusiveMetalSurface {
             )
 
             let view = NSView(frame: CGRect(origin: .zero, size: targetScreen.frame.size))
+            view.autoresizingMask = [.width, .height]
             view.wantsLayer = true
             view.layer = layer
             p.contentView = view
@@ -73,10 +84,9 @@ final class ExclusiveMetalSurface {
             self.panel = p
             self.metalLayer = layer
         } else {
-            reposition(on: targetScreen)
+            reposition(on: targetScreen, force: true)
         }
 
-        panel?.setFrame(targetScreen.frame, display: true)
         panel?.orderFrontRegardless()
         isVisible = true
         let actualFrame = panel?.frame ?? .zero
@@ -89,9 +99,10 @@ final class ExclusiveMetalSurface {
         isVisible = false
     }
 
-    func repositionIfNeeded(on display: MatchedDisplay) {
+    func repositionIfNeeded(on display: MatchedDisplay, force: Bool = false) {
+        currentDisplayID = display.id
         guard isVisible, let targetScreen = screen(for: display.id) else { return }
-        reposition(on: targetScreen)
+        reposition(on: targetScreen, force: force)
     }
 
     func present(
@@ -104,6 +115,11 @@ final class ExclusiveMetalSurface {
               let commandQueue,
               let metalLayer else {
             return
+        }
+
+        // Self-heal if WindowServer shifted the panel between reconfiguration notifications.
+        if let displayID = currentDisplayID, let targetScreen = screen(for: displayID) {
+            reposition(on: targetScreen, force: false)
         }
 
         // Recreate staging texture if client framebuffer dimensions changed
@@ -197,13 +213,31 @@ final class ExclusiveMetalSurface {
         }
     }
 
-    private func reposition(on targetScreen: NSScreen) {
-        panel?.setFrame(targetScreen.frame, display: true)
-        metalLayer?.frame = CGRect(origin: .zero, size: targetScreen.frame.size)
-        metalLayer?.contentsScale = targetScreen.backingScaleFactor
-        metalLayer?.drawableSize = CGSize(
-            width: targetScreen.frame.width * targetScreen.backingScaleFactor,
-            height: targetScreen.frame.height * targetScreen.backingScaleFactor
+    private func reposition(on targetScreen: NSScreen, force: Bool) {
+        let targetFrame = targetScreen.frame
+        let targetSize = CGRect(origin: .zero, size: targetFrame.size)
+        let targetScale = targetScreen.backingScaleFactor
+        let targetDrawable = CGSize(
+            width: targetFrame.width * targetScale,
+            height: targetFrame.height * targetScale
         )
+
+        let frameChanged = (panel?.frame != targetFrame)
+        let layerChanged = (metalLayer?.frame != targetSize)
+            || (metalLayer?.contentsScale != targetScale)
+            || (metalLayer?.drawableSize != targetDrawable)
+
+        guard force || frameChanged || layerChanged else { return }
+
+        panel?.setFrame(targetFrame, display: true)
+        panel?.contentView?.frame = targetSize
+        metalLayer?.frame = targetSize
+        metalLayer?.contentsScale = targetScale
+        metalLayer?.drawableSize = targetDrawable
+        if force {
+            panel?.orderFrontRegardless()
+        }
+        print("[wisecoco-bard] ExclusiveMetalSurface repositioned -> AppKit=\(panel?.frame ?? .zero) scale=\(targetScale) force=\(force)")
+        fflush(stdout)
     }
 }

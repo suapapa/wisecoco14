@@ -173,9 +173,14 @@ macOS가 Wisecoco를 모니터로 구동할 수 없거나(예: M3 Air 덮개 열
 ## Phase 5: 안정화, DDC/CI 및 패키징 (2 ~ 3일)
 
 ### 작업 항목
-1. **절전/웨이크 & 핫플러그 내구성 테스트:**
-   - 20회 연속 USB-C 분리/재연결, Mac 잠자기/깨우기, LG 4K 분리/재연결 시 메모리 누수·유령 HID 핸들·포인터 가드 잠김 없음 검증.
-   - Wisecoco 무신호 절전 버그(백라이트 유지/RGB 테스트 패턴) 발생 시 소프트웨어 블랙아웃(Tier 2) 또는 RPi HDMI DPMS OFF(Tier 3A) 워크어라운드 적용.
+1. **절전/웨이크 & 잠금/해제 & 핫플러그 내구성 강화:**
+   - [x] `PointerGuard`의 `CGEventTap`을 전용 `.userInteractive` 백그라운드 `RunLoop` 스레드로 분리하여 Metal `nextDrawable()` 블로킹이 시스템 마우스 이동으로 전파되지 않도록 격리.
+   - [x] `PointerGuard`에 잠금/절전 일시 중지(`setSuspended`), 대체 활성 디스플레이 존재 여부 검사, `lastAllowedPoint` 유효성 재검증 추가.
+   - [x] `DaemonController`에 `CGDisplayRegisterReconfigurationCallback`, `NSApplication.didChangeScreenParametersNotification`, `NSWorkspace` 슬립/웨이크, `com.apple.screenIsLocked`/`Unlocked` 구독 및 지연 복구(`+0.4s/+0.5s/+1.5s`), 웨이크 후 `+3s/+8s` `HIDTouchManager.reinitFeatureReports()` 호출 연동.
+   - [x] `ExclusiveMetalSurface`에 `UnconstrainedPanel`(`constrainFrameRect` 무변경), `contentView?.frame` 및 `autoresizingMask` 동기화, `present(...)` 시 프레임 드리프트 자가 복구 추가.
+   - [x] `examples/rust_shortcut_pad`에서 실제 시각 변화(눌림/리플/플래시/상태 변경)가 없을 때 불필요한 전체 `3840×1100` `fb_commit`을 생략하도록 개선.
+   - [ ] 20회 연속 USB-C 분리/재연결, Mac 잠자기/깨우기, LG 4K 분리/재연결 시 메모리 누수·유령 HID 핸들·포인터 가드 잠김 없음 실기기 검증.
+   - [ ] Wisecoco 무신호 절전 버그(백라이트 유지/RGB 테스트 패턴) 발생 시 소프트웨어 블랙아웃(Tier 2) 또는 RPi HDMI DPMS OFF(Tier 3A) 워크어라운드 적용.
 2. **안전한 DDC/CI 제어 (선택적):**
    - Apple Silicon `IOAVService`로 밝기(`0x10`) 및 화이트밸런스(`0x14/0x16/0x18/0x1A`)만 제한 허용, 미지원 시 소프트웨어 디밍 폴백.
 3. **설치/제거 자동화 및 문서화:**

@@ -740,7 +740,8 @@ fn run(cfg: Config) -> io::Result<()> {
 
         let incoming = touch.poll_frames()?;
         if !incoming.is_empty() {
-            dirty = true;
+            let prev_pressed = tracker.pressed_buttons(&buttons);
+            let mut touch_changed = false;
             for frame in incoming {
                 for c in &frame.contacts {
                     let (triggered, ripple_pos) = tracker.handle_contact(c, &buttons, w, h, now);
@@ -749,10 +750,12 @@ fn run(cfg: Config) -> io::Result<()> {
                             .map(|i| buttons[i].accent)
                             .unwrap_or([0xe8, 0x9b, 0x38, 0xff]);
                         ripples.push((rx, ry, now, color));
+                        touch_changed = true;
                     }
                     if let Some(btn_idx) = triggered {
                         let btn = &buttons[btn_idx];
                         flashes.insert(btn_idx, now);
+                        touch_changed = true;
                         last_sent = btn.def.action.to_string().to_ascii_uppercase();
                         match injector.send(&btn.def.action) {
                             Ok(steps) => {
@@ -783,6 +786,9 @@ fn run(cfg: Config) -> io::Result<()> {
                         }
                     }
                 }
+            }
+            if touch_changed || tracker.pressed_buttons(&buttons) != prev_pressed {
+                dirty = true;
             }
         }
 
