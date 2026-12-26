@@ -12,12 +12,10 @@ flowchart LR
     P0["Phase 0<br/>실기기 프로브 &<br/>Go/No-Go 게이트"] --> P1["Phase 1<br/>기반·서명·TouchCore<br/>& 진단 CLI"]
     P1 --> P2["Phase 2<br/>Tier 1: OS 모니터<br/>멀티터치 드라이버"]
     P2 --> P3["Phase 3<br/>Tier 2: 전용 Metal FB<br/>& 서비스 데몬"]
-    P3 --> P4["Phase 4 (조건부/폴백)<br/>Tier 3A: RPi 4/5<br/>비모니터 FB 브릿지"]
-    P4 --> P5["Phase 5<br/>내구성·DDC/CI·<br/>패키징 및 릴리스"]
-    P1 -. "Phase 0에서 macOS 영상 출력 불가 판정 시<br/>Tier 1/2 건너뛰고 즉시 착수" .-> P4
+    P3 --> P4["Phase 4<br/>내구성·DDC/CI·<br/>패키징 및 릴리스"]
 ```
 
-> **핵심 일정 전략:** Phase 0의 실기기 테스트 결과에 따라 **네이티브 경로(Phase 1 → 2 → 3)**로 진행할지, 아니면 **최악의 경우 경로(Phase 1 → 4: 비모니터 프레임버퍼 브릿지)**로 즉시 분기할지 첫날 확정합니다. 어떤 경로를 택하든 `TouchCore`, `FramebufferHub(SHM)`, `IPCServer` 코드는 100% 재사용됩니다.
+> **핵심 일정 전략:** Phase 0의 실기기 테스트에서 네이티브 영상 출력 + 터치가 검증되어 **Phase 1 → 2 → 3 → 4** 경로로 진행합니다. M3 덮개 열림 3화면이 필요한 경우 DisplayLink DL-6950 어댑터 위에 동일한 Tier 2 데몬을 그대로 얹어 사용합니다.
 
 ---
 
@@ -38,8 +36,8 @@ flowchart LR
    - `hidutil list` 및 `ioreg -p IOUSB -l -w 0`로 정확한 `VID:PID` 확인 (예상: ILITEK `222a:0001`, Usage Page `0x0D`).
    - *(선택적 5분 스모크 테스트)* 오픈소스 `kashmeister/mactouch`로 `mactouch --check` / `mactouch --probe --raw`를 1회 실행해 패널이 실제 10점 멀티터치 패킷을 정상 송출하는지 하드웨어 불량 여부를 사전 판별.
 4. **Go/No-Go 분기 판정:**
-   - **판정 A (영상 + 터치 모두 정상, 클램쉘 사용 가능):** Phase 1 → 2 → 3 순차 진행 (Phase 4는 선택적 확장).
-   - **판정 B (M3 덮개 열림 3화면 필수 또는 DP Alt Mode/EDID 출력 실패):** Phase 1(공통 코어) 직후 **Phase 4 (Tier 3A RPi 4/5 프레임버퍼 브릿지)** 또는 **Tier 3C (DisplayLink DL-6950 + Phase 3)**로 즉시 전환.
+   - **판정 A (영상 + 터치 모두 정상, 클램쉘 사용 가능):** Phase 1 → 2 → 3 → 4 순차 진행.
+   - **판정 B (M3 덮개 열림 3화면 필수 또는 DP Alt Mode/EDID 출력 실패):** DisplayLink DL-6950 + Phase 3 (Tier 2 데몬)으로 전환.
 
 ### 산출물 및 검증 기준
 - [x] `scripts/probe-hardware.sh` (원클릭 진단 스크립트)
@@ -100,7 +98,7 @@ Wisecoco 14"를 macOS의 일반 확장 모니터로 쓰면서 멀티터치·제�
 ### 검증 기준
 - [x] `wisecoco-bard` 데몬, `CGEventInjector`, `GestureEngine`, `IPCServer`, `LaunchAgent` 스크립트 구현 및 빌드 경고 0건
 - [x] `T4D110` TB4 독 + 클램쉘 환경에서 `Istaric 3632:0503` 터치 패킷 수신 확인 (`Feature GET_REPORT` `[04 03 09 04]` 펌웨어 버그 우회 반영)
-- [ ] 케이블 분리→재연결 및 Mac 절전→복귀 5회 반복 내구성 테스트 *(Phase 5에서 통합 검증)*
+- [ ] 케이블 분리→재연결 및 Mac 절전→복귀 5회 반복 내구성 테스트 *(Phase 4에서 통합 검증)*
 
 ---
 
@@ -134,43 +132,7 @@ Tier 1 위에 **전용 프레임버퍼 장치 모드**를 추가하여, 메인 �
 
 ---
 
-## Phase 4: Tier 3A — 최악의 경우(비모니터) 하드웨어 프레임버퍼 브릿지 (5 ~ 7일)
-
-macOS가 Wisecoco를 모니터로 구동할 수 없거나(예: M3 Air 덮개 열림 + LG 4K 동시 사용) macOS 디스플레이 스택에서 완전히 분리해야 할 때 가동하는 **진짜 프레임버퍼 장치** 구현 단계입니다.
-
-### 필요 하드웨어 (Tier 3A 선택 시)
-- **Raspberry Pi 5** (권장) 또는 **Raspberry Pi 4 / CM4** (4GB 이상 권장)
-- Micro-HDMI to Mini-HDMI 케이블 (4K@60Hz 대응)
-- USB-C OTG 데이터 케이블 (Mac ↔ RPi USB-C 포트) + 별도 전원 경로(RPi 전원 및 Wisecoco 보조 5V/2A 전원)
-- USB 데이터 케이블 (RPi USB-A ↔ Wisecoco 터치 포트)
-
-### 작업 항목
-1. **RPi 4/5 OS & USB-C NCM Gadget 프로비저닝 (`scripts/rpi/`):**
-   - `libcomposite` systemd 서비스: CDC-NCM USB Ethernet 가젯 자동 생성, 고정 IP `169.254.14.2/30` 할당.
-   - macOS 측 USB Ethernet 인터페이스 자동 감지(Link-local `169.254.14.1/30` 또는 mDNS `wisecoco-fb.local`).
-2. **Linux DRM/KMS `3840×1100 @ 60Hz` 출력 설정:**
-   - RPi 5: `/boot/firmware/cmdline.txt` 커스텀 모드(`video=HDMI-A-1:3840x1100@60D`) 및 필요 시 커스텀 EDID 바이너리 생성기(`scripts/rpi/gen-edid.py`) 작성.
-   - RPi 4: `hdmi_enable_4kp60=1` + CVT-RB `282.89MHz` 타이밍 적용.
-3. **Rust 브릿지 에이전트 (`bridge-agent/wisecoco-fb-agent`):**
-   - `drm_fb.rs`: `/dev/dri/card0` 오픈, `3840×1100` `XRGB8888` Dumb Buffer 2개 생성, 타일 블릿 후 `drmModePageFlip` 원자적 스왑.
-   - `evdev_touch.rs`: `/dev/input/event*`에서 ILITEK `222a:0001` 자동 탐색 및 `EVIOCGRAB`, `ABS_MT_*` 멀티터치 슬롯 파싱 → `WFB1 TOUCH_FRAME` 송신.
-   - `protocol.rs`: TCP `169.254.14.2:14100` 서버, `LZ4`/`Zstd`/`RAW` 타일 디코드, 2초 하트비트 타임아웃 시 연결 정리 및 대기 화면 표시.
-4. **macOS 데몬 원격 백엔드 (`RemoteUsbFbBackend` + `RemoteEvdevTouchBackend`):**
-   - `FramebufferHub`의 Dirty Rect를 `64×64` 타일 단위로 압축(LZ4 기본) 후 `WFB1` 프로토콜로 송신.
-   - 링크 포화 감지 시 동적 해상도 축소(`1920×550` 2x 업스케일) 자동 적용.
-   - **핵심:** Phase 3에서 만든 `python_fb_client`와 대시보드 클라이언트를 **코드 한 줄 수정 없이** 그대로 Tier 3A 브릿지 위에서 실행 검증!
-
-> **보조 폴백 (Tier 3C — SBC 없이 M3 덮개 열림 3화면 필요 시):**  
-> DisplayLink **DL-6950** 4K 어댑터 + DisplayLink Manager (+ 필요 시 BetterDisplay Virtual Screen `3840×1100` 스트리밍)를 연결한 뒤 **Phase 3 (Tier 2 데몬)**을 그대로 얹으면 SBC 구축 없이도 즉시 3화면 전용 바 구성을 달성할 수 있습니다.
-
-### 검증 기준
-- [ ] macOS `시스템 설정 > 디스플레이`에 Wisecoco가 **전혀 표시되지 않음** (M3 Air 덮개 열림 + LG 4K와 완벽 공존)
-- [ ] macOS TCC 권한(Input Monitoring / Accessibility / Screen Recording) **0개**로 동작
-- [ ] RPi 4/5 → Wisecoco 14" 네이티브 `3840×1100 @ 60Hz` 화면 출력 및 Phase 3 샘플 클라이언트 정상 렌더링(UI 갱신 30~60fps, 터치 왕복 지연 `<15ms`)
-
----
-
-## Phase 5: 안정화, DDC/CI 및 패키징 (2 ~ 3일)
+## Phase 4: 안정화, DDC/CI 및 패키징 (2 ~ 3일)
 
 ### 작업 항목
 1. **절전/웨이크 & 잠금/해제 & 핫플러그 내구성 강화:**
@@ -180,7 +142,7 @@ macOS가 Wisecoco를 모니터로 구동할 수 없거나(예: M3 Air 덮개 열
    - [x] `ExclusiveMetalSurface`에 `UnconstrainedPanel`(`constrainFrameRect` 무변경), `contentView?.frame` 및 `autoresizingMask` 동기화, `present(...)` 시 프레임 드리프트 자가 복구 추가.
    - [x] `examples/rust_shortcut_pad`에서 실제 시각 변화(눌림/리플/플래시/상태 변경)가 없을 때 불필요한 전체 `3840×1100` `fb_commit`을 생략하도록 개선.
    - [ ] 20회 연속 USB-C 분리/재연결, Mac 잠자기/깨우기, LG 4K 분리/재연결 시 메모리 누수·유령 HID 핸들·포인터 가드 잠김 없음 실기기 검증.
-   - [ ] Wisecoco 무신호 절전 버그(백라이트 유지/RGB 테스트 패턴) 발생 시 소프트웨어 블랙아웃(Tier 2) 또는 RPi HDMI DPMS OFF(Tier 3A) 워크어라운드 적용.
+   - [ ] Wisecoco 무신호 절전 버그(백라이트 유지/RGB 테스트 패턴) 발생 시 소프트웨어 블랙아웃(Tier 2) 워크어라운드 적용.
 2. **안전한 DDC/CI 제어 (선택적):**
    - Apple Silicon `IOAVService`로 밝기(`0x10`) 및 화이트밸런스(`0x14/0x16/0x18/0x1A`)만 제한 허용, 미지원 시 소프트웨어 디밍 폴백.
 3. **설치/제거 자동화 및 문서화:**
@@ -193,10 +155,9 @@ macOS가 Wisecoco를 모니터로 구동할 수 없거나(예: M3 Air 덮개 열
 
 | ID | 리스크 | 발생 가능성 | 영향도 | 선제적 대응 및 완화 전략 |
 |---|---|---|---|---|
-| **R1** | M3 MacBook Air 덮개 열림 상태에서 LG 4K + Wisecoco 동시 DP 출력 불가 | **매우 높음** (하드웨어 사양) | 높음 | 클램쉘 운용 시 Tier 1/2 사용. 덮개 열림 3화면 필수 시 **Tier 3A (RPi 4/5 FB 브릿지)** 또는 **Tier 3C (DisplayLink DL-6950 + Tier 2)**로 분기 |
+| **R1** | M3 MacBook Air 덮개 열림 상태에서 LG 4K + Wisecoco 동시 DP 출력 불가 | **매우 높음** (하드웨어 사양) | 높음 | 클램쉘 운용 시 Tier 1/2 사용. 덮개 열림 3화면 필수 시 **DisplayLink DL-6950 + Tier 2**로 우회 |
 | **R2** | 단일 USB-C 포트 전력 부족으로 화면 깜빡임 또는 USB 2.0 터치 링크 단절 | 높음 | 높음 | Wisecoco 보조 전원 포트에 `5V/2A~3A` 어댑터 상시 연결, `probe-hardware.sh`에서 커널 `transaction error` 자동 검사 |
 | **R3** | 실기기 터치 컨트롤러가 ILITEK(`222a:0001`)이 아닌 WCH(`27c0:0859`) 등 타 리비전임 | 중간 | 중간 | Phase 0에서 `VID:PID` 확정. `TouchInputBackend`에 Type A(Digitizer) + Type B(All-Interface Seize) + Type C(`IOUSBHost`) 모두 대비 |
-| **R4** | macOS가 `3840×1100`을 LoDPI만 노출하거나 잘못된 비율로 출력 | 높음 | 중간 | BetterDisplay Flexible Scaling / HiDPI `1920×550` 프로필 적용, 최악의 경우 Tier 3A Linux KMS 커스텀 EDID로 우회 |
+| **R4** | macOS가 `3840×1100`을 LoDPI만 노출하거나 잘못된 비율로 출력 | 높음 | 중간 | BetterDisplay Flexible Scaling / HiDPI `1920×550` 프로필 적용 |
 | **R5** | 재빌드 시 macOS TCC 권한 무효화 및 `IOHIDCheckAccess` 오반환(macOS 27.2) | **매우 높음** | 중간 | Phase 1부터 `make-cert.sh` 로컬 인증서 고정 서명 의무화 + `IOHIDDeviceOpen` 반환값(`0xe00002e2`) 기반 3초 재시도 루프 |
 | **R6** | 저가 터치 컨트롤러의 터치 스톰(report storm)으로 메인 화면 오클릭 | 낮음~중간 | 높음 | `TouchCore`에 공간 연속성 검증기 + 1초 무음 프로베이션 격리 내장, 전용 모드에서는 `CGEventPost` 원천 차단 |
-| **R7** | Tier 3A USB 2.0 OTG 대역폭 초과 (전체 화면 60fps 동영상 등) | 중간 | 낮음 | Dirty-Rect 타일 + LZ4 압축으로 일반 UI 1~15MB/s 유지, 대역폭 초과 프레임만 동적 `1920×550` 또는 JPEG 타일로 자동 다운시프트 |

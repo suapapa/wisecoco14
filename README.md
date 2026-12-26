@@ -2,20 +2,19 @@
 
 **Wisecoco 14" 바 형 터치 모니터 (`3840×1100 @ 60Hz`, USB-C)**를 Apple Silicon macOS에서 **멀티터치 포함**으로 사용하기 위한 통합 드라이버 · 전용 프레임버퍼 서비스 데몬 프로젝트입니다.
 
-일반 macOS 확장 모니터 + 멀티터치 모드(**Tier 1**)뿐만 아니라, 메인 마우스 커서와 포커스를 전혀 방해하지 않는 전용 Metal 프레임버퍼 데몬 모드(**Tier 2**), 그리고 최악의 경우(M3 덮개 열림 + 외장 2대 등)를 대비한 **비모니터 하드웨어 프레임버퍼 브릿지(Tier 3A)** 구조까지 하나의 통합 아키텍처로 설계·구현하고 있습니다.
+일반 macOS 확장 모니터 + 멀티터치 모드(**Tier 1**)와 메인 마우스 커서·포커스를 전혀 방해하지 않는 전용 Metal 프레임버퍼 데몬 모드(**Tier 2**)를 하나의 통합 아키텍처로 설계·구현하고 있습니다.
 
 ---
 
-## 현재 진행 상태 (2026-12-25)
+## 현재 진행 상태 (2026-12-26)
 
 | 단계 | 상태 | 주요 성과 |
 |---|---|---|
 | **Phase 0: 실기기 프로브 & Go/No-Go** | 완료 | **`Wisecoco 3840×1100@60Hz`** 출력 및 **`T4D110` TB4 독 클램쉘(`LG 4K` + `Wisecoco`)** 동시 출력 확인. 터치 컨트롤러는 **`Istaric 3632:0503`**(리포트 `0x22` 10점 하이브리드)로 실측 확정. |
-| **Phase 1: 기반 & `TouchCore` / 진단 CLI** | 완료 | SwiftPM(`Swift 6`) 워크스페이스, 858B 실기기 디스크립터 파서, 18점 캘리브레이션, 스톰 필터, `WFB1` 프로토콜, `wisecoco-ctl probe [--raw]` 구현 및 검증 (`201/201` 패킷 정상). |
+| **Phase 1: 기반 & `TouchCore` / 진단 CLI** | 완료 | SwiftPM(`Swift 6`) 워크스페이스, 858B 실기기 디스크립터 파서, 18점 캘리브레이션, 스톰 필터, `wisecoco-ctl probe [--raw]` 구현 및 검증 (`201/201` 패킷 정상). |
 | **Phase 2: Tier 1 (`wisecoco-bard` 데몬)** | 완료 | `IOHIDManager` 단일 소유권, `GestureEngine`(탭/더블탭/우클릭/드래그/스크롤/핀치/스와이프), `CGEvent` 주입 + 포인터 원위치 복귀, Unix Socket IPC, LaunchAgent 스크립트. |
-| **Phase 3: Tier 2 (전용 Metal FB + `PointerGuard`)** | **완료** | POSIX SHM 더블버퍼(`BGRA8888`), 보더리스 `NSPanel`+`CAMetalLayer` Dirty Rect 렌더링(`1920×550 → 3840×1100` 2× 스케일), 커서 완전 격리(`Option` 임시 우회), Python 데모 클라이언트 실기기 검증 완료. |
-| **Phase 4 (조건부 폴백): Tier 3A RPi 4/5 브릿지** | 대기 | 설계·`WFB1` 프레이밍 완료. 덮개 열림 3화면 필요 시 착수. |
-| **Phase 5: 내구성·메뉴바 앱·패키징** | 예정 | 절전/웨이크/핫플러그 장기 검증, 메뉴바 앱(`WisecocoBarMenu`), DDC/CI(선택). |
+| **Phase 3: Tier 2 (전용 Metal FB + `PointerGuard`)** | 완료 | POSIX SHM 더블버퍼(`BGRA8888`), 보더리스 `NSPanel`+`CAMetalLayer` Dirty Rect 렌더링(`1920×550 → 3840×1100` 2× 스케일), 커서 완전 격리(`Option` 임시 우회), 데모 클라이언트 실기기 검증 완료. |
+| **Phase 4: 내구성·메뉴바 앱·패키징** | 진행 중 | 잠금/해제·슬립/웨이크·디스플레이 재구성 자동 복구 및 `PointerGuard` 전용 스레드 격리 반영. 실기기 장기 검증·메뉴바 앱(`WisecocoBarMenu`)·DDC/CI(선택) 예정. |
 
 ---
 
@@ -90,7 +89,7 @@ python3 examples/python_fb_client/demo_client.py
 wisecoco14/
 ├── README.md
 ├── docs/
-│   ├── DESIGN.md                         # 통합 3단계 아키텍처 & 프로토콜 설계서
+│   ├── DESIGN.md                         # 통합 아키텍처 & 프로토콜 설계서
 │   ├── IMPLEMENTATION_PLAN.md            # 단계별 구현 로드맵 및 완료 현황
 │   └── references/                       # 하드웨어/HID/OSS 조사 및 실기기 캡처(PHASE0_REPORT.md)
 ├── scripts/
