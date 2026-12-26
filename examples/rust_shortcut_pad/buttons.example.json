@@ -1,0 +1,55 @@
+[
+  {
+    "label": "FN",
+    "badge": "KEY",
+    "subtitle": "VK 0x3F",
+    "accent": "#389BE8",
+    "action": {
+      "kind": "key",
+      "key": "fn"
+    }
+  },
+  {
+    "label": "ESC",
+    "badge": "KEY",
+    "subtitle": "VK 0x35",
+    "accent": "#4CC3D9",
+    "action": {
+      "kind": "key",
+      "key": "esc"
+    }
+  },
+  {
+    "label": "SHIFT+TAB",
+    "badge": "COMBO",
+    "subtitle": "S+0x30",
+    "accent": "#F5A623",
+    "action": {
+      "kind": "key",
+      "modifiers": ["shift"],
+      "key": "tab"
+    }
+  },
+  {
+    "label": "/NEW",
+    "badge": "CMD+ENTER",
+    "subtitle": "TEXT+RET",
+    "accent": "#38B458",
+    "action": {
+      "kind": "text",
+      "value": "/new",
+      "enter": true
+    }
+  },
+  {
+    "label": "/USAGE",
+    "badge": "CMD+ENTER",
+    "subtitle": "TEXT+RET",
+    "accent": "#8B6CE8",
+    "action": {
+      "kind": "text",
+      "value": "/usage",
+      "enter": true
+    }
+  }
+]

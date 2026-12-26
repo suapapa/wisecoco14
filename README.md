@@ -65,7 +65,10 @@ swift test --package-path macos
 # 터미널 2-A: Rust SHM 더블버퍼 + 멀티터치 리플 데모 (권장, ~53 fps)
 cargo run --manifest-path examples/rust_fb_client/Cargo.toml --release
 
-# 터미널 2-B: Python SHM 더블버퍼 + 멀티터치 리플 데모 (외부 의존성 없음, ~27 fps)
+# 터미널 2-B: Rust 터치 단축키 패드 (포커스 무간섭: Fn / ESC / Shift+Tab / /new / /usage)
+cargo run --manifest-path examples/rust_shortcut_pad/Cargo.toml --release
+
+# 터미널 2-C: Python SHM 더블버퍼 + 멀티터치 리플 데모 (외부 의존성 없음, ~27 fps)
 python3 examples/python_fb_client/demo_client.py
 ```
 일반 확장 모니터 모드로 복귀:
@@ -106,5 +109,7 @@ wisecoco14/
 │   └── Tests/TouchCoreTests/             # 단위 테스트 (실기기 858B 디스크립터 포함, 9/9 통과)
 └── examples/
     ├── python_fb_client/demo_client.py   # Tier 2 POSIX SHM 데모 (Python stdlib)
-    └── rust_fb_client/                   # Tier 2 POSIX SHM 데모 & gaksi 연동 기반 (Rust)
+    ├── rust_fb_client/                   # Tier 2 POSIX SHM 데모 & 공용 canvas/ipc (Rust)
+    ├── rust_gaksi_bar/                   # Tier 2 인터랙티브 Gaksi 아바타 바 (Rust)
+    └── rust_shortcut_pad/                # Tier 2 AI 에이전트/앱 단축키 패드 (Rust, README 포함)
 ```
