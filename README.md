@@ -1,160 +1,136 @@
-# wisecoco14
+<img src="packaging/macos/app-icon.svg" alt="WisecocoBar" width="96" height="96" />
 
-**Wisecoco 14" 바 형 터치 모니터 (`3840×1100 @ 60Hz`, USB-C)**를 Apple Silicon macOS에서 **멀티터치 포함**으로 사용하기 위한 통합 드라이버 · 전용 프레임버퍼 서비스 데몬 프로젝트입니다.
+# WisecocoBar
 
-일반 macOS 확장 모니터 + 멀티터치 모드(**Tier 1**)와 메인 마우스 커서·포커스를 전혀 방해하지 않는 전용 Metal 프레임버퍼 데몬 모드(**Tier 2**)를 하나의 통합 아키텍처로 제공합니다.
+**Wisecoco 14" 바 형 터치 모니터 (`3840×1100 @ 60Hz`, USB-C)**를 Apple Silicon macOS에서 **멀티터치와 전용 대시보드**까지 완벽하게 활용하기 위한 macOS 메뉴바 앱입니다.
 
----
+![WisecocoBar 대시보드 프리뷰](docs/dashboard_preview.png)
 
-## 현재 진행 상태 (2026-12-26)
-
-| 단계 | 상태 | 주요 성과 |
-|---|---|---|
-| **Phase 0: 실기기 프로브 & Go/No-Go** | 완료 | **`Wisecoco 3840×1100@60Hz`** 출력 및 **`T4D110` TB4 독 클램쉘(`LG 4K` + `Wisecoco`)** 동시 출력 확인. 터치 컨트롤러는 **`Istaric 3632:0503`**(리포트 `0x22` 10점 하이브리드)로 실측 확정. |
-| **Phase 1: 기반 & `TouchCore` / 진단 CLI** | 완료 | SwiftPM(`Swift 6`) 워크스페이스, 858B 실기기 디스크립터 파서, 18점 캘리브레이션, 스톰 필터, `wisecoco-ctl probe [--raw]` 구현 및 검증 (`201/201` 패킷 정상). |
-| **Phase 2: Tier 1 (`wisecoco-bard` 데몬)** | 완료 | `IOHIDManager` 단일 소유권, `GestureEngine`(탭/더블탭/우클릭/드래그/스크롤/핀치/스와이프), `CGEvent` 주입 + 포인터 원위치 복귀, Unix Socket IPC, `LaunchAgent` 스크립트. |
-| **Phase 3: Tier 2 (전용 Metal FB + `PointerGuard`)** | 완료 | POSIX SHM 더블버퍼(`BGRA8888`, PID별 격리), 보더리스 `NSPanel`+`CAMetalLayer` Dirty Rect 렌더링, 커서 완전 격리(`Option` 임시 우회), Python/Rust 데모 및 단축키 패드·Gaksi 바 클라이언트 구현. |
-| **Phase 4: 내구성·메뉴바 앱·패키징** | 진행 중 | 잠금/해제·슬립/웨이크·디스플레이 재구성 자동 복구, `PointerGuard` 전용 스레드 격리, `flock` 중복 실행 방지, 비동기 IPC 종료 데드락 수정 반영. 실기기 장기 검증·메뉴바 앱(`WisecocoBarMenu`)·DDC/CI(선택) 예정. |
+*기본 대시보드 화면 — 시계·날씨, Mac 리소스, AI 에이전트 사용량, 투명 배경 Gaksi 캐릭터, 4×5 원터치 매크로 패드 ([앱별 매크로 탭 프리뷰 보기](docs/dashboard_preview_tabs.png)).*
 
 ---
 
-## 핵심 실기기 조사 결과 및 내구성 설계
+## 이 앱이 하는 역할
 
-1. **디스플레이 (`Wisecoco`, `vendor=0x2613`, `model=0x2023`):**
-   - `3840×1100 @ 60.00Hz` 네이티브 출력 (`MaxTotalPixelRate=282.89 MHz`, `MaxBpc=10`).
-   - `MacBook Air M3` **클램쉘 모드 + `T4D110` TB4 독**에서 `LG HDR 4K` (`2560×1440` HiDPI) + `Wisecoco` (`3840×1100` LoDPI) **동시 출력 및 터치 정상 동작 확인**.
-2. **실기기 터치 컨트롤러 (`Istaric 3632:0503`):**
-   - 오픈소스 조사 기준 예상했던 ILITEK `222a:0001`이 아니라, 실기기는 **`Istaric 3632:0503`** (USB 1.1 12Mbps, 내장 허브 `1a40:0801` 경유, serial=`20240527`).
-   - `Report ID 0x22` 하이브리드 멀티터치(패킷당 5슬롯, 최대 10점) + `0x23` 마우스 컬렉션 동시 선언.
-   - **펌웨어 특이사항:** `GET_REPORT(Feature 0x02/0x05)` 응답으로 `[04 03 09 04]`(USB LANGID `0x0409`)가 반환되므로, `wisecoco-bard`는 `3632:0503` 감지 시 기본적으로 `GET_REPORT(Feature)`를 생략합니다(`--init-mt` 지정 시 디스크립터 규격 `[05 03 00]`만 전송).
-3. **데몬 내구성 & 격리 (`wisecoco-bard`):**
-   - **단일 인스턴스 & SHM 격리:** `bard.sock.lock` `flock`으로 중복 데몬 실행을 차단하고, POSIX SHM 이름을 `/wisecoco_<pid>_fb0/1`로 분리합니다.
-   - **전용 스레드 `PointerGuard`:** `CGEventTap`을 `.userInteractive` 백그라운드 `RunLoop` 스레드에서 실행해 Metal `nextDrawable()` 대기가 시스템 마우스 입력으로 전파되지 않도록 격리합니다.
-   - **잠금/해제·슬립/웨이크·디스플레이 재구성 복구:** `UnconstrainedPanel`로 AppKit 프레임 클램핑을 방지하고, 디스플레이 변경/잠금 해제/웨이크 시 패널·`PointerGuard` 경계 재정렬과 웨이크 후 `+3s/+8s` HID Feature 재초기화를 수행합니다.
+macOS에 Wisecoco 14" 터치 모니터를 연결하면 화면은 출력되지만 멀티터치 제스처가 제대로 동작하지 않고, 보조 모니터로 마우스 커서가 자주 빠져나가거나 터치할 때마다 메인 작업 창의 포커스가 빼앗깁니다.
+
+**WisecocoBar**는 메뉴바에서 두 가지 모드를 자유롭게 전환해 이 문제를 해결합니다.
+
+### 1. 대시보드 모드 (Tier 2 · 기본값)
+메인 모니터의 **마우스 커서와 창 포커스를 전혀 방해하지 않는** 전용 60 FPS 터치 대시보드입니다.
+- **시계 & 날씨 / 미세먼지**: [Open-Meteo](https://open-meteo.com/) 기반으로 API 키 없이 동작 (기본 지역: 경기도 광주시, YAML로 지역 변경 가능)
+- **실시간 Mac 리소스**: CPU · RAM · GPU · Disk · Network 상태 모니터링
+- **AI 코딩 에이전트 사용량**: `agy usage` (Antigravity) · `grok usage` (GrokBuild) 사용량 자동 표시
+- **투명 배경 Gaksi 캐릭터**: [Gaksi](https://github.com/suapapa/gaksi) 라이브 아바타가 명화 배경 위에 실시간 렌더링
+- **원터치 매크로 패드 (`4×5` × 4탭)**: 현재 작업 중인 터미널/에디터의 포커스를 유지한 채 `/new`, `/agents`, `do it!`, `ESC`, `Shift+Tab` 같은 명령을 한 번의 터치로 전송 (`공통` / `Hermes` / `Antigravity` / `GrokBuild` 탭 제공)
+
+### 2. OS 확장 모니터 모드 (Tier 1)
+일반 macOS 확장 모니터로 쓰면서 Wisecoco 터치스크린의 **10점 멀티터치 제스처**(탭 · 더블탭 · 우클릭 · 드래그 · 두 손가락 스크롤 · 핀치 · 스와이프)를 사용할 수 있습니다.
 
 ---
 
-## 빠른 실행 가이드
+## 지원 환경
 
-### 빌드 & 단위 테스트
-```bash
-swift test --package-path macos
-cargo test --manifest-path examples/rust_shortcut_pad/Cargo.toml
-./scripts/build-app.sh debug
-```
-*(재빌드 후 TCC 권한을 유지하려면 `./scripts/make-cert.sh`를 1회 실행합니다.)*
+- **Mac**: Apple Silicon (`arm64`)
+- **macOS**: macOS 14 Sonoma 이상
+- **모니터**: Wisecoco 14" 바 형 터치 모니터 (`3840×1100 @ 60Hz`, USB-C — Thunderbolt 독 및 클램쉘 모드 포함)
+- **권장 폰트 (선택)**: 대시보드 고정폭 텍스트용 [`D2Coding`](https://github.com/naver/d2codingfont) 폰트
+  ```sh
+  brew install --cask font-d2coding
+  ```
 
-### 1) 하드웨어 / 원시 터치 진단 (`wisecoco-ctl`)
-```bash
-./macos/.build/debug/wisecoco-ctl probe
-./macos/.build/debug/wisecoco-ctl probe --raw --duration 15
-./macos/.build/debug/wisecoco-ctl displays
-```
+---
 
-### 2) Tier 1: 일반 확장 모니터 + 멀티터치 데몬 (`wisecoco-bard`)
-```bash
-./macos/.build/debug/wisecoco-bard --seize
-```
-다른 터미널에서 제어:
-```bash
-./macos/.build/debug/wisecoco-ctl status
-./macos/.build/debug/wisecoco-ctl watch-touch
-./macos/.build/debug/wisecoco-ctl pause    # 일시정지 / resume 재개
-```
+## 설치 방법
 
-### 3) Tier 2: 커서 무간섭 전용 Metal 프레임버퍼 클라이언트
-```bash
-# 터미널 1: 데몬 실행 (--seize 권장: Option 우회 시에도 WindowServer 터치 숨김 방지)
-./macos/.build/debug/wisecoco-bard --seize
+### Homebrew (권장)
 
-# 터미널 2-A: Rust 네이티브 통합 대시보드 (실시간 리소스/날씨/Usage/투명 Gaksi/4×5 매크로 패드)
-#   설정 가이드: docs/DASHBOARD_CONFIG.md · 상세 옵션: dashboard/README.md
-cargo run --manifest-path dashboard/Cargo.toml --release -- --prompt-ax
+Homebrew 6+에서는 서드파티 탭의 Cask 설치 시 탭 신뢰가 필요합니다. 아래 한 줄 명령으로 바로 설치할 수 있습니다.
 
-# 터미널 2-B: Rust SHM 더블버퍼 + 멀티터치 리플 데모 (권장, ~53 fps)
-cargo run --manifest-path examples/rust_fb_client/Cargo.toml --release
-
-# 터미널 2-B: Rust 터치 단축키 패드 (포커스 무간섭: Fn / ESC / Shift+Tab / /new / /usage)
-#   상세 옵션 및 TCC 권한 안내: examples/rust_shortcut_pad/README.md
-cargo run --manifest-path examples/rust_shortcut_pad/Cargo.toml --release
-
-# 터미널 2-C: Rust 인터랙티브 Gaksi 아바타 바 (형제 경로 ../../../gaksi 워크스페이스 필요)
-cargo run --manifest-path examples/rust_gaksi_bar/Cargo.toml --release
-
-# 터미널 2-D: Python SHM 더블버퍼 + 멀티터치 리플 데모 (외부 의존성 없음, ~27 fps)
-python3 examples/python_fb_client/demo_client.py
-```
-일반 확장 모니터 모드로 복귀:
-```bash
-./macos/.build/debug/wisecoco-ctl mode os
-```
-
-### 4) `WisecocoBar.app` 단일 번들 & Homebrew 패키징 (`dev.homin.wisecoco-bar`)
-
-메뉴바 슈퍼바이저 앱(`WisecocoBar`)이 `wisecoco-bard --seize`와 `wisecoco-dashboard`를 한 번들 안에서 관리하며, macOS TCC 권한도 `WisecocoBar.app` 1개만 허용하면 됩니다.
-
-```bash
-# 로컬 앱 번들 + DMG 빌드 & 서명
-make package
-make install      # /Applications/WisecocoBar.app 설치
-make run          # 실행
-
-# Developer ID 서명 + 공증 (~/Documents/apple-cert 기준)
-make signing-info
-make release
-
-# Homebrew Cask 설치 (릴리즈 배포 후)
+```sh
 brew install --cask suapapa/tools/wisecoco-bar
 ```
 
-### 5) `LaunchAgent` 자동 실행 등록 / 해제 (데몬 단독)
-```bash
-./scripts/install-agent.sh debug
-./scripts/uninstall-agent.sh
+`/Applications/WisecocoBar.app`이 설치되고 `wisecoco-ctl` CLI가 Homebrew `bin` 경로에 함께 링크됩니다.
+
+최신 버전으로 업데이트:
+
+```sh
+brew upgrade --cask suapapa/tools/wisecoco-bar
+```
+
+### 직접 다운로드 (DMG)
+
+[GitHub Releases](https://github.com/suapapa/wisecoco14/releases/latest)에서 최신 `WisecocoBar-<version>-arm64.dmg`를 받아 `WisecocoBar.app`을 `Applications` 폴더로 드래그하세요. (Apple 공증 및 Developer ID 서명 완료)
+
+---
+
+## 처음 실행 및 macOS 권한 설정
+
+1. `/Applications/WisecocoBar.app`을 실행하면 상단 메뉴바에 WisecocoBar 아이콘이 나타납니다.
+2. 터치 입력 수신과 매크로 키 전송을 위해 macOS 권한 2개가 필요합니다. 메뉴바 아이콘 → **macOS 권한 설정 열기**에서 바로 이동할 수 있습니다.
+   - **입력 모니터링 (Input Monitoring)**: Wisecoco 터치스크린 입력 수신
+   - **손쉬운 사용 (Accessibility)**: 매크로 버튼 키 입력 전송 및 마우스 커서 격리
+3. 두 권한에서 `WisecocoBar`를 허용한 뒤, 메뉴바에서 **전체 재시작 (데몬 + 대시보드)**를 클릭하면 바로 동작합니다.
+
+---
+
+## 사용 방법
+
+### 메뉴바 메뉴
+
+| 메뉴 항목 | 설명 |
+|---|---|
+| **대시보드 모드 (Tier 2)** | 포커스 무간섭 전용 터치 대시보드 표시 (기본 모드) |
+| **OS 확장 모니터 모드 (Tier 1)** | 일반 macOS 확장 모니터 + 멀티터치 제스처 모드로 전환 |
+| **대시보드 재시작 (`Cmd+R`)** | 대시보드 프로세스만 빠르게 재시작 |
+| **전체 재시작 (데몬 + 대시보드)** | 권한 변경이나 모니터 재연결 후 전체 재시작 |
+| **설정 열기 (`Cmd+,`)** | `~/.config/wisecoco14/dashboard.yaml` 열기 (없으면 기본 파일 자동 생성) |
+| **로그 폴더 열기** | `~/Library/Logs/WisecocoBar/` 로그 확인 |
+
+### 대시보드 커스터마이징 (`dashboard.yaml`)
+
+메뉴바의 **설정 열기 (`Cmd+,`)**로 `~/.config/wisecoco14/dashboard.yaml`을 열어 아래 항목을 자유롭게 바꿀 수 있습니다. 파일을 저장하면 **1초 내에 화면에 자동 반영(핫리로드)**됩니다.
+
+- **배경 명화 교체** (`background.current`)
+- **Gaksi 캐릭터 교체** (`gaksi.current`)
+- **패널 / 버튼 투명도 조절** (`display.panel_opacity`, `display.button_opacity`)
+- **날씨 지역 변경** (`weather.display_name`, `latitude`, `longitude`)
+- **매크로 탭 및 버튼 편집** (`macros.tabs`)
+
+자세한 설정 방법과 날씨 지역 좌표 찾는 법, `agy` / `grok` 사용량 연동 규격은 **[대시보드 설정 가이드 (`docs/DASHBOARD_CONFIG.md`)](docs/DASHBOARD_CONFIG.md)**를 참고하세요.
+
+### 커서 임시 우회 팁
+
+대시보드 모드에서는 메인 마우스 커서가 Wisecoco 화면으로 넘어가지 않도록 자동 보호됩니다. 일시적으로 커서를 Wisecoco 화면 쪽으로 보내야 할 때는 **`Option` 키를 누른 채** 커서를 이동하세요.
+
+### CLI 빠른 제어 (`wisecoco-ctl`)
+
+터미널이나 단축어/스크립트에서도 상태를 확인하거나 모드를 전환할 수 있습니다.
+
+```sh
+wisecoco-ctl status      # 현재 모드 및 연결 상태 확인
+wisecoco-ctl mode os     # OS 확장 모니터 모드로 전환
+wisecoco-ctl pause       # 터치 입력 일시정지
+wisecoco-ctl resume      # 터치 입력 재개
 ```
 
 ---
 
 ## 추가 리소스
 
-- **3D 프린팅 데스크 스탠드 (`3dmodels/stand/`):**
-  - `wisecoco_14_vesa75_stand-v3.scad`: Wisecoco 14"(`354×124×13mm`, VESA `75×75`)용 15° 틸트·퀵디태치 도브테일 스탠드(Prusa i3 MK3S+ 서포트프리 출력 기준).
-  - `wisecoco_14.scad`: 모니터 본체 치수/조립 확인용 OpenSCAD 목업.
-- **배경 명화 에셋 (`assets/bg/`):**
-  - `3840×1100` 이상 고해상도 퍼블릭 도메인 / CC0 명화 컬렉션(`artworks.yaml` 14개 작품 메타데이터, 총 38개 JPEG 파일).
+Wisecoco 14" 모니터를 책상 위에 세팅하고 꾸미는 데 바로 활용할 수 있는 리소스를 저장소에 함께 제공합니다.
+
+- **3D 프린팅 데스크 스탠드 ([`3dmodels/stand/`](3dmodels/stand/))**
+  - [`wisecoco_14_vesa75_stand-v3.scad`](3dmodels/stand/wisecoco_14_vesa75_stand-v3.scad): Wisecoco 14" (`354×124×13mm`, VESA `75×75`) 전용 **15° 틸트 · 퀵디태치 도브테일 스탠드** (서포트프리 3D 프린팅 설계)
+  - [`wisecoco_14.scad`](3dmodels/stand/wisecoco_14.scad): 모니터 본체 치수 및 조립 확인용 OpenSCAD 목업
+- **고해상도 명화 배경 컬렉션 ([`assets/bg/`](assets/bg/))**
+  - `3840×1100` 이상 퍼블릭 도메인 / CC0 명화 38장 및 작품 메타데이터([`artworks.yaml`](assets/bg/artworks.yaml), 14개 작품)가 앱에 기본 번들되어 있습니다. `dashboard.yaml`의 `background.current`에서 바로 바꿔 쓸 수 있습니다.
+- **기본 Gaksi 캐릭터 ([`assets/gaksi/`](assets/gaksi/))**
+  - `sull.gaksi`, `ka.gaksi`, `jang.gaksi` 3종이 기본 포함되어 있습니다. [Gaksi](https://github.com/suapapa/gaksi)의 `gaksi-character` 스킬로 직접 만든 `.gaksi` 캐릭터도 불러올 수 있습니다.
 
 ---
 
-## 프로젝트 구조
+## 개발자 · 기여자 안내
 
-```text
-wisecoco14/
-├── README.md
-├── docs/
-│   ├── DESIGN.md                         # 통합 아키텍처 & 프로토콜 설계서
-│   ├── IMPLEMENTATION_PLAN.md            # 단계별 구현 로드맵 및 완료 현황
-│   └── references/                       # 하드웨어/HID/OSS 조사 및 실기기 캡처(PHASE0_REPORT.md)
-├── 3dmodels/
-│   └── stand/                            # OpenSCAD VESA 75×75 스탠드(v3) 및 모니터 목업
-├── assets/
-│   └── bg/                               # 3840×1100+ PD/CC0 명화 에셋 및 artworks.yaml
-├── scripts/
-│   ├── probe-hardware.sh                 # Phase 0 원클릭 하드웨어 프로브
-│   ├── make-cert.sh                      # 로컬 코드사이닝 인증서 생성
-│   ├── build-app.sh                      # Swift 빌드 + 코드사이닝
-│   ├── install-agent.sh                  # LaunchAgent 등록
-│   └── uninstall-agent.sh                # LaunchAgent 해제
-├── macos/                                # SwiftPM 워크스페이스 (Swift 6)
-│   ├── Package.swift
-│   ├── Sources/
-│   │   ├── ShmShim/                      # arm64 ABI 안전 POSIX shm_open C shim
-│   │   ├── TouchCore/                    # 파서, 18점 캘리브레이션, 스톰 필터, 제스처, IPC, WFB1
-│   │   ├── WisecocoBard/                 # 데몬 (HID, CGEvent, Metal FB, PointerGuard, IPC)
-│   │   └── WisecocoCtl/                  # 진단·제어 CLI
-│   └── Tests/TouchCoreTests/             # 단위 테스트 (실기기 858B 디스크립터 포함, 9/9 통과)
-└── examples/
-    ├── python_fb_client/demo_client.py   # Tier 2 POSIX SHM 데모 (Python stdlib)
-    ├── rust_fb_client/                   # Tier 2 POSIX SHM 데모 & 공용 canvas/ipc (Rust)
-    ├── rust_gaksi_bar/                   # Tier 2 인터랙티브 Gaksi 아바타 바 (Rust, wgpu)
-    └── rust_shortcut_pad/                # Tier 2 AI 에이전트/앱 단축키 패드 (Rust, README 포함)
-```
+소스 빌드, 아키텍처, 하드웨어/HID 조사 결과, 예제 클라이언트, 코드사이닝·패키징 및 릴리즈 절차는 **[`AGENTS.md`](AGENTS.md)**와 하위 문서를 참고하세요.

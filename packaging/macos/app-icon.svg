@@ -31,6 +31,22 @@
       <stop offset="0%" stop-color="#334155"/>
       <stop offset="100%" stop-color="#1E293B"/>
     </linearGradient>
+    <linearGradient id="hairGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#6B4A3B"/>
+      <stop offset="55%" stop-color="#4E3328"/>
+      <stop offset="100%" stop-color="#38221A"/>
+    </linearGradient>
+    <linearGradient id="jeogoriGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F6F9FE"/>
+      <stop offset="100%" stop-color="#D7E5F8"/>
+    </linearGradient>
+    <linearGradient id="chimaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9AC3F7"/>
+      <stop offset="100%" stop-color="#6396DE"/>
+    </linearGradient>
+    <clipPath id="screenClip">
+      <rect x="158" y="368" width="708" height="276" rx="22"/>
+    </clipPath>
     <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
       <feDropShadow dx="0" dy="22" stdDeviation="28" flood-color="#040810" flood-opacity="0.65"/>
     </filter>
@@ -87,12 +103,38 @@
     <rect x="380" y="582" width="44" height="28" rx="7" fill="rgba(255,255,255,0.12)"/>
     <rect x="432" y="582" width="44" height="28" rx="7" fill="rgba(255,255,255,0.12)"/>
 
-    <!-- Column 3: Open center silhouette stage -->
-    <g opacity="0.96">
-      <circle cx="560" cy="484" r="46" fill="#FDE6E0"/>
-      <path d="M512 480 C512 426, 608 426, 608 480 L614 520 C596 498, 524 498, 506 520 Z" fill="#5D4037" opacity="0.72"/>
-      <path d="M506 644 C510 568, 532 536, 560 536 C588 536, 610 568, 614 644 Z" fill="#DCEBFF"/>
-      <path d="M524 644 C528 586, 540 562, 560 562 C580 562, 592 586, 596 644 Z" fill="#8BB7F0"/>
+    <!-- Column 3: Open center Gaksi stage -->
+    <g clip-path="url(#screenClip)">
+      <!-- Back hair -->
+      <path d="M560 412 C522 412, 511 440, 513 482 C515 516, 515 546, 520 574 L600 574 C605 546, 605 516, 607 482 C609 440, 598 412, 560 412 Z" fill="url(#hairGrad)"/>
+
+      <!-- Hanbok jeogori (shoulders & sleeves) -->
+      <path d="M502 646 C504 576, 520 538, 548 530 L572 530 C600 538, 616 576, 618 646 Z" fill="url(#jeogoriGrad)"/>
+
+      <!-- Neck & subtle chin shadow -->
+      <path d="M549 504 L571 504 L573 534 C566 542, 554 542, 547 534 Z" fill="#F6D5C9"/>
+      <ellipse cx="560" cy="513" rx="11" ry="5" fill="#E2B4A4" opacity="0.62"/>
+
+      <!-- Hanbok collar (dongjeong) & high-waisted chima -->
+      <path d="M545 530 L560 564 L575 530 L583 533 L560 574 L537 533 Z" fill="#FFFFFF"/>
+      <path d="M545 530 L560 564 L575 530" fill="none" stroke="#BDD2EE" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M524 646 C526 594, 534 572, 560 572 C586 572, 594 594, 596 646 Z" fill="url(#chimaGrad)"/>
+      <path d="M543 568 L577 568 C579 574, 579 580, 577 584 L543 584 C541 580, 541 574, 543 568 Z" fill="#7AAAE8"/>
+      <path d="M558 576 C565 574, 574 584, 576 604 C571 605, 567 603, 565 596 C563 589, 559 583, 556 581 Z" fill="#EEF5FF" opacity="0.94"/>
+
+      <!-- Side braid resting over left shoulder -->
+      <path d="M526 512 C518 524, 517 536, 521 547 C516 558, 516 570, 520 581 C517 591, 518 602, 522 612 C524 617, 529 617, 531 612 C535 602, 536 591, 533 581 C537 570, 537 558, 533 547 C537 536, 537 524, 535 514 Z" fill="url(#hairGrad)"/>
+      <rect x="519" y="594" width="15" height="7" rx="3.5" fill="#B5D1F8"/>
+
+      <!-- Face (uncovered) -->
+      <path d="M560 436 C539 436, 528 451, 529 474 C530 497, 544 513, 560 513 C576 513, 590 497, 591 474 C592 451, 581 436, 560 436 Z" fill="#FCE7DF"/>
+      <ellipse cx="542" cy="486" rx="7" ry="4" fill="#F2AEAE" opacity="0.30"/>
+      <ellipse cx="578" cy="486" rx="7" ry="4" fill="#F2AEAE" opacity="0.30"/>
+
+      <!-- Center-parted front hair framing forehead & temples -->
+      <path d="M560 414 C529 414, 513 438, 514 474 C515 490, 520 503, 527 509 C524 493, 524 474, 531 460 C538 448, 550 446, 560 438 C570 446, 582 448, 589 460 C596 474, 596 493, 593 509 C600 503, 605 490, 606 474 C607 438, 591 414, 560 414 Z" fill="url(#hairGrad)"/>
+      <!-- Soft crown highlight -->
+      <path d="M535 431 C545 424, 553 423, 557 424 M563 424 C567 423, 575 424, 585 431" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" opacity="0.20"/>
     </g>
 
     <!-- Column 4: Macro button deck -->
