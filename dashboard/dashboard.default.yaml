@@ -1,0 +1,148 @@
+version: 1
+
+display:
+  width: 3840
+  height: 1100
+  font_family: "D2Coding"
+  show_top_ribbon: false
+  panel_opacity: 0.53
+  button_opacity: 0.48
+
+background:
+  directory: "/Users/suapapa/ws_suapapa/wisecoco14/assets/bg"
+  metadata: "/Users/suapapa/ws_suapapa/wisecoco14/assets/bg/artworks.yaml"
+  current: "wang-ximeng-thousand-li-03.jpg"
+
+gaksi:
+  directory: "/Users/suapapa/ws_suapapa/wisecoco14/assets/gaksi"
+  current: "sull.gaksi"
+  transparent_background: true
+
+weather:
+  provider: "open-meteo"
+  display_name: "경기도 광주시"
+  latitude: 37.41000
+  longitude: 127.25722
+  timezone: "Asia/Seoul"
+  geocoding_id: 1841810
+  poll_interval_sec: 600
+  air_quality: true
+
+usage:
+  poll_interval_sec: 60
+  timeout_sec: 10
+  antigravity:
+    enabled: true
+    command: ["/Users/suapapa/.local/bin/agy", "usage", "--json"]
+    fallback_command: ["/Users/suapapa/.local/bin/agy", "usage"]
+  grokbuild:
+    enabled: true
+    command: ["/Applications/cmux.app/Contents/Resources/bin/grok", "usage", "--json"]
+    fallback_command: ["/Applications/cmux.app/Contents/Resources/bin/grok", "usage"]
+
+macros:
+  active_tab: "common"
+  grid:
+    columns: 4
+    rows: 5
+    show_badge_row: false
+  tabs:
+    - id: "common"
+      label: "공통"
+      accent: "#4CC2FF"
+      buttons:
+        - { label: "/new",      subtitle: "새 세션 시작",     accent: "#4CC2FF", featured: true, action: { kind: "text", value: "/new",      enter: true } }
+        - { label: "/agents",   subtitle: "에이전트 관리",    accent: "#A48BFF", featured: true, action: { kind: "text", value: "/agents",   enter: true } }
+        - { label: "do it!",    subtitle: "즉시 실행 승인",   accent: "#3DD68C", featured: true, action: { kind: "text", value: "do it!",    enter: true } }
+        - { label: "/clear",    subtitle: "대화 내용 비우기", accent: "#F26D7D",                 action: { kind: "text", value: "/clear",    enter: true } }
+        - { label: "/model",    subtitle: "모델 전환",        accent: "#4CC2FF",                 action: { kind: "text", value: "/model",    enter: true } }
+        - { label: "/compact",  subtitle: "컨텍스트 압축",    accent: "#38D4C8",                 action: { kind: "text", value: "/compact",  enter: true } }
+        - { label: "/usage",    subtitle: "사용량 조회",      accent: "#A48BFF",                 action: { kind: "text", value: "/usage",    enter: true } }
+        - { label: "/plan",     subtitle: "플랜 모드",        accent: "#F2B84B",                 action: { kind: "text", value: "/plan",     enter: true } }
+        - { label: "/resume",   subtitle: "세션 이어하기",    accent: "#38D4C8",                 action: { kind: "text", value: "/resume",   enter: true } }
+        - { label: "/skills",   subtitle: "스킬 목록",        accent: "#F2B84B",                 action: { kind: "text", value: "/skills",   enter: true } }
+        - { label: "/diff",     subtitle: "변경 내역 확인",   accent: "#4CC2FF",                 action: { kind: "text", value: "/diff",     enter: true } }
+        - { label: "/review",   subtitle: "코드 리뷰 요청",   accent: "#A48BFF",                 action: { kind: "text", value: "/review",   enter: true } }
+        - { label: "continue",  subtitle: "이어서 진행",      accent: "#3DD68C",                 action: { kind: "text", value: "continue",  enter: true } }
+        - { label: "yes",       subtitle: "실행 확인 응답",   accent: "#3DD68C",                 action: { kind: "text", value: "yes",       enter: true } }
+        - { label: "fix it",    subtitle: "오류 즉시 수정",   accent: "#38D4C8",                 action: { kind: "text", value: "fix it",    enter: true } }
+        - { label: "run tests", subtitle: "테스트 실행",      accent: "#F2B84B",                 action: { kind: "text", value: "run tests", enter: true } }
+        - { label: "ESC",       subtitle: "작업 중단 / 취소", accent: "#F26D7D",                 action: { kind: "key",  key: "esc" } }
+        - { label: "SHIFT+TAB", subtitle: "모드 / 권한 순환", accent: "#F2B84B",                 action: { kind: "key",  modifiers: ["shift"], key: "tab" } }
+        - { label: "CTRL+C",    subtitle: "강제 종료 / 취소", accent: "#F26D7D",                 action: { kind: "key",  modifiers: ["ctrl"],  key: "c" } }
+        - { label: "FN",        subtitle: "받아쓰기 / 글로벌",accent: "#4CC2FF",                 action: { kind: "key",  key: "fn" } }
+
+    - id: "hermes"
+      label: "Hermes"
+      accent: "#38D4C8"
+      buttons:
+        - { label: "/new",         subtitle: "새 세션 시작",      accent: "#4CC2FF", featured: true, action: { kind: "text", value: "/new",         enter: true } }
+        - { label: "/compress",    subtitle: "컨텍스트 압축",     accent: "#38D4C8", featured: true, action: { kind: "text", value: "/compress",    enter: true } }
+        - { label: "/memory",      subtitle: "장기 메모리 조회",  accent: "#4CC2FF",                 action: { kind: "text", value: "/memory",      enter: true } }
+        - { label: "/cron",        subtitle: "스케줄 작업 관리",  accent: "#F2B84B",                 action: { kind: "text", value: "/cron",        enter: true } }
+        - { label: "/branch",      subtitle: "세션 분기 생성",    accent: "#A48BFF",                 action: { kind: "text", value: "/branch",      enter: true } }
+        - { label: "/retry",       subtitle: "마지막 턴 재시도",  accent: "#38D4C8",                 action: { kind: "text", value: "/retry",       enter: true } }
+        - { label: "/undo",        subtitle: "직전 턴 되돌리기",  accent: "#F26D7D",                 action: { kind: "text", value: "/undo",        enter: true } }
+        - { label: "/rollback",    subtitle: "체크포인트 복원",   accent: "#F26D7D",                 action: { kind: "text", value: "/rollback",    enter: true } }
+        - { label: "/tools",       subtitle: "도구 / MCP 목록",   accent: "#38D4C8",                 action: { kind: "text", value: "/tools",       enter: true } }
+        - { label: "/skills",      subtitle: "설치 스킬 목록",    accent: "#F2B84B",                 action: { kind: "text", value: "/skills",      enter: true } }
+        - { label: "/personality", subtitle: "페르소나 전환",     accent: "#A48BFF",                 action: { kind: "text", value: "/personality", enter: true } }
+        - { label: "/model",       subtitle: "모델 전환",         accent: "#4CC2FF",                 action: { kind: "text", value: "/model",       enter: true } }
+        - { label: "/insights",    subtitle: "사용 · 비용 분석",  accent: "#A48BFF",                 action: { kind: "text", value: "/insights",    enter: true } }
+        - { label: "/status",      subtitle: "세션 · 시스템 상태", accent: "#38D4C8",                action: { kind: "text", value: "/status",      enter: true } }
+        - { label: "/save",        subtitle: "현재 세션 저장",    accent: "#3DD68C",                 action: { kind: "text", value: "/save",        enter: true } }
+        - { label: "/resume",      subtitle: "이전 세션 복구",    accent: "#4CC2FF",                 action: { kind: "text", value: "/resume",      enter: true } }
+        - { label: "/config",      subtitle: "에이전트 설정",     accent: "#F2B84B",                 action: { kind: "text", value: "/config",      enter: true } }
+        - { label: "/help",        subtitle: "명령어 도움말",     accent: "#4CC2FF",                 action: { kind: "text", value: "/help",        enter: true } }
+        - { label: "/reset",       subtitle: "컨텍스트 초기화",   accent: "#F26D7D",                 action: { kind: "text", value: "/reset",       enter: true } }
+        - { label: "/clear",       subtitle: "대화 내용 비우기",  accent: "#F26D7D",                 action: { kind: "text", value: "/clear",       enter: true } }
+
+    - id: "antigravity"
+      label: "Antigravity"
+      accent: "#F2B84B"
+      buttons:
+        - { label: "/new",         subtitle: "새 대화 시작",      accent: "#4CC2FF", featured: true, action: { kind: "text", value: "/new",         enter: true } }
+        - { label: "/agents",      subtitle: "에이전트 매니저",   accent: "#A48BFF", featured: true, action: { kind: "text", value: "/agents",      enter: true } }
+        - { label: "/plan",        subtitle: "구현 플랜 작성",    accent: "#F2B84B",                 action: { kind: "text", value: "/plan",        enter: true } }
+        - { label: "/diff",        subtitle: "변경 Diff 뷰어",    accent: "#4CC2FF",                 action: { kind: "text", value: "/diff",        enter: true } }
+        - { label: "/think",       subtitle: "추론 강도 전환",    accent: "#A48BFF",                 action: { kind: "text", value: "/think",       enter: true } }
+        - { label: "/fast",        subtitle: "빠른 응답 모드",    accent: "#3DD68C",                 action: { kind: "text", value: "/fast",        enter: true } }
+        - { label: "/rewind",      subtitle: "체크포인트 되감기", accent: "#F26D7D",                 action: { kind: "text", value: "/rewind",      enter: true } }
+        - { label: "/review",      subtitle: "코드 · 결과 리뷰",  accent: "#A48BFF",                 action: { kind: "text", value: "/review",      enter: true } }
+        - { label: "/model",       subtitle: "모델 선택",         accent: "#4CC2FF",                 action: { kind: "text", value: "/model",       enter: true } }
+        - { label: "/compact",     subtitle: "컨텍스트 압축",     accent: "#38D4C8",                 action: { kind: "text", value: "/compact",     enter: true } }
+        - { label: "/usage",       subtitle: "계정 쿼터 조회",    accent: "#A48BFF",                 action: { kind: "text", value: "/usage",       enter: true } }
+        - { label: "/resume",      subtitle: "세션 이어하기",     accent: "#38D4C8",                 action: { kind: "text", value: "/resume",      enter: true } }
+        - { label: "/mcp",         subtitle: "MCP 서버 관리",     accent: "#38D4C8",                 action: { kind: "text", value: "/mcp",         enter: true } }
+        - { label: "/memory",      subtitle: "메모리 · 규칙 관리", accent: "#4CC2FF",                action: { kind: "text", value: "/memory",      enter: true } }
+        - { label: "/skills",      subtitle: "스킬 목록 확인",    accent: "#F2B84B",                 action: { kind: "text", value: "/skills",      enter: true } }
+        - { label: "/permissions", subtitle: "도구 실행 권한",    accent: "#F2B84B",                 action: { kind: "text", value: "/permissions", enter: true } }
+        - { label: "/config",      subtitle: "CLI 환경 설정",     accent: "#F2B84B",                 action: { kind: "text", value: "/config",      enter: true } }
+        - { label: "/doctor",      subtitle: "환경 · 인증 진단",  accent: "#3DD68C",                 action: { kind: "text", value: "/doctor",      enter: true } }
+        - { label: "/init",        subtitle: "프로젝트 초기화",   accent: "#38D4C8",                 action: { kind: "text", value: "/init",        enter: true } }
+        - { label: "/help",        subtitle: "명령어 도움말",     accent: "#4CC2FF",                 action: { kind: "text", value: "/help",        enter: true } }
+
+    - id: "grokbuild"
+      label: "GrokBuild"
+      accent: "#A48BFF"
+      buttons:
+        - { label: "/new",          subtitle: "새 세션 시작",     accent: "#4CC2FF", featured: true, action: { kind: "text", value: "/new",          enter: true } }
+        - { label: "/plan",         subtitle: "플랜 모드 진입",   accent: "#F2B84B", featured: true, action: { kind: "text", value: "/plan",         enter: true } }
+        - { label: "/view-plan",    subtitle: "활성 플랜 보기",   accent: "#F2B84B",                 action: { kind: "text", value: "/view-plan",    enter: true } }
+        - { label: "/diff",         subtitle: "대기 변경 Diff",   accent: "#4CC2FF",                 action: { kind: "text", value: "/diff",         enter: true } }
+        - { label: "/context",      subtitle: "컨텍스트 분석",    accent: "#4CC2FF",                 action: { kind: "text", value: "/context",      enter: true } }
+        - { label: "/compact",      subtitle: "대화 기록 압축",   accent: "#38D4C8",                 action: { kind: "text", value: "/compact",      enter: true } }
+        - { label: "/review",       subtitle: "자동 코드 리뷰",   accent: "#A48BFF",                 action: { kind: "text", value: "/review",       enter: true } }
+        - { label: "/undo",         subtitle: "직전 수정 되돌리기", accent: "#F26D7D",               action: { kind: "text", value: "/undo",         enter: true } }
+        - { label: "/model",        subtitle: "활성 모델 전환",   accent: "#4CC2FF",                 action: { kind: "text", value: "/model",        enter: true } }
+        - { label: "/session-info", subtitle: "세션 · 모델 정보", accent: "#38D4C8",                 action: { kind: "text", value: "/session-info", enter: true } }
+        - { label: "/usage",        subtitle: "플랜 사용량 조회", accent: "#A48BFF",                 action: { kind: "text", value: "/usage",        enter: true } }
+        - { label: "/cost",         subtitle: "토큰 · 비용 조회", accent: "#A48BFF",                 action: { kind: "text", value: "/cost",         enter: true } }
+        - { label: "/agents",       subtitle: "에이전트 설정",    accent: "#A48BFF",                 action: { kind: "text", value: "/agents",       enter: true } }
+        - { label: "/skills",       subtitle: "설치 스킬 목록",   accent: "#F2B84B",                 action: { kind: "text", value: "/skills",       enter: true } }
+        - { label: "/mcp",          subtitle: "MCP 도구 관리",    accent: "#38D4C8",                 action: { kind: "text", value: "/mcp",          enter: true } }
+        - { label: "/memory",       subtitle: "교차 세션 메모리", accent: "#4CC2FF",                 action: { kind: "text", value: "/memory",       enter: true } }
+        - { label: "/fork",         subtitle: "세션 분기 생성",   accent: "#38D4C8",                 action: { kind: "text", value: "/fork",         enter: true } }
+        - { label: "/permissions",  subtitle: "실행 권한 관리",   accent: "#F2B84B",                 action: { kind: "text", value: "/permissions",  enter: true } }
+        - { label: "/config",       subtitle: "config.toml 설정", accent: "#F2B84B",                 action: { kind: "text", value: "/config",       enter: true } }
+        - { label: "/init",         subtitle: "AGENTS.md 초기화", accent: "#3DD68C",                 action: { kind: "text", value: "/init",         enter: true } }

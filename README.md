@@ -67,7 +67,11 @@ cargo test --manifest-path examples/rust_shortcut_pad/Cargo.toml
 # 터미널 1: 데몬 실행 (--seize 권장: Option 우회 시에도 WindowServer 터치 숨김 방지)
 ./macos/.build/debug/wisecoco-bard --seize
 
-# 터미널 2-A: Rust SHM 더블버퍼 + 멀티터치 리플 데모 (권장, ~53 fps)
+# 터미널 2-A: Rust 네이티브 통합 대시보드 (실시간 리소스/날씨/Usage/투명 Gaksi/4×5 매크로 패드)
+#   설정 가이드: docs/DASHBOARD_CONFIG.md · 상세 옵션: dashboard/README.md
+cargo run --manifest-path dashboard/Cargo.toml --release -- --prompt-ax
+
+# 터미널 2-B: Rust SHM 더블버퍼 + 멀티터치 리플 데모 (권장, ~53 fps)
 cargo run --manifest-path examples/rust_fb_client/Cargo.toml --release
 
 # 터미널 2-B: Rust 터치 단축키 패드 (포커스 무간섭: Fn / ESC / Shift+Tab / /new / /usage)
