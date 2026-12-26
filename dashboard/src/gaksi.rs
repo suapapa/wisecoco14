@@ -5,6 +5,30 @@ use gaksi_model::load_package_from_zip_bytes;
 use gaksi_render::AvatarRenderer;
 use gaksi_rig::{BackgroundMode, ExpressionId, PointerInput, RigMode, RigSimulation};
 
+const GAKSI_ZOOM: f64 = 1.04;
+/// Shifts the avatar slightly downward (positive `pan_y`) so upward hop arcs
+/// — including rapid consecutive taps — never expose an empty gap along the bottom edge.
+const GAKSI_BOTTOM_PAN_Y_RATIO: f64 = 0.04;
+/// Prevents simultaneous multi-finger touches or bounce taps from stacking unbounded hop lift.
+const HOP_COOLDOWN_SECS: f64 = 0.14;
+
+fn configure_sim(sim: &mut RigSimulation, stage_height: u32, zoom: f64) {
+    sim.bg = BackgroundMode::Transparent;
+    sim.set_mode(RigMode::Follow);
+    sim.zoom = zoom;
+    sim.pan_y = f64::from(stage_height) * GAKSI_BOTTOM_PAN_Y_RATIO;
+}
+
+fn maybe_trigger_hop(sim: &mut RigSimulation, last_hop_t: &mut f64) -> bool {
+    if sim.t - *last_hop_t >= HOP_COOLDOWN_SECS {
+        sim.trigger_click_hop();
+        *last_hop_t = sim.t;
+        true
+    } else {
+        false
+    }
+}
+
 pub struct OffscreenGaksi {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -19,6 +43,7 @@ pub struct OffscreenGaksi {
     pub sim: RigSimulation,
     pub slug: String,
     expr_cycle_idx: usize,
+    last_hop_t: f64,
 }
 
 impl OffscreenGaksi {
@@ -34,9 +59,7 @@ impl OffscreenGaksi {
             .with_context(|| format!("failed to load gaksi package {}", path.display()))?;
 
         let mut sim = RigSimulation::from_model(&pkg.spec);
-        sim.bg = BackgroundMode::Transparent;
-        sim.set_mode(RigMode::Follow);
-        sim.zoom = 1.04;
+        configure_sim(&mut sim, height, GAKSI_ZOOM);
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -94,6 +117,7 @@ impl OffscreenGaksi {
             sim,
             slug,
             expr_cycle_idx: 0,
+            last_hop_t: f64::NEG_INFINITY,
         })
     }
 
@@ -111,14 +135,13 @@ impl OffscreenGaksi {
 
         let prev_zoom = self.sim.zoom;
         let mut sim = RigSimulation::from_model(&pkg.spec);
-        sim.bg = BackgroundMode::Transparent;
-        sim.set_mode(RigMode::Follow);
-        sim.zoom = prev_zoom;
+        configure_sim(&mut sim, self.height, prev_zoom);
         self.renderer
             .load_parts(&self.device, &self.queue, &pkg.parts, &sim);
         self.sim = sim;
         self.slug = slug;
         self.expr_cycle_idx = 0;
+        self.last_hop_t = f64::NEG_INFINITY;
         Ok(())
     }
 
@@ -139,7 +162,7 @@ impl OffscreenGaksi {
             ExpressionId::Wink,
             ExpressionId::Shy,
         ];
-        self.sim.trigger_click_hop();
+        maybe_trigger_hop(&mut self.sim, &mut self.last_hop_t);
         self.expr_cycle_idx = (self.expr_cycle_idx + 1) % EXPRS.len();
         self.sim.set_expression(EXPRS[self.expr_cycle_idx]);
     }
@@ -153,7 +176,7 @@ impl OffscreenGaksi {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("wisecoco-dash-gaksi-encoder"),
             });
-        // Keep slight bottom inset negative so waist sits cleanly flush with the bottom edge.
+        // `sim.pan_y` shifts the avatar slightly downward so hops never reveal a bottom gap.
         self.renderer.render_to_view(
             &self.queue,
             &mut encoder,
@@ -265,5 +288,104 @@ pub fn composite_premul_bgra_over_bg(
                 d[3] = 255;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load_bundled_sim(filename: &str, width: u32, height: u32) -> RigSimulation {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../assets/gaksi")
+            .join(filename);
+        let bytes = std::fs::read(&path).expect("read bundled gaksi asset");
+        let pkg = load_package_from_zip_bytes(filename, &bytes).expect("parse bundled gaksi");
+        let mut sim = RigSimulation::from_model(&pkg.spec);
+        configure_sim(&mut sim, height, GAKSI_ZOOM);
+        let _ = width;
+        sim
+    }
+
+    fn deformed_bottom_screen_y(sim: &RigSimulation, viewport: [f64; 2]) -> f64 {
+        let view = sim.compute_view_for(viewport, [0.0; 3]);
+        let mut max_y = f64::NEG_INFINITY;
+        for part in &sim.parts {
+            if !part.visible {
+                continue;
+            }
+            for vertex in &part.deformed {
+                max_y = max_y.max(f64::from(vertex.pos[1]));
+            }
+        }
+        view.oy + max_y * view.base
+    }
+
+    #[test]
+    fn bundled_characters_keep_bottom_covered_and_headroom_on_hop() {
+        for filename in ["sull.gaksi", "ka.gaksi", "jang.gaksi"] {
+            for (w, h) in [(684u32, 1100u32), (342u32, 550u32)] {
+                let viewport = [f64::from(w), f64::from(h)];
+                let mut sim = load_bundled_sim(filename, w, h);
+                sim.auto.blink = false;
+                sim.settle(0.5, viewport, [0.0; 3]);
+
+                let view = sim.compute_view_for(viewport, [0.0; 3]);
+                let bounds = sim.metrics.content_bounds;
+                let top_y = view.to_screen(bounds.x, bounds.y)[1];
+                assert!(
+                    top_y > 0.0,
+                    "{filename} at {w}x{h} should keep top headroom, got top_y={top_y}"
+                );
+
+                // Single tap hop
+                let mut last_hop_t = f64::NEG_INFINITY;
+                assert!(maybe_trigger_hop(&mut sim, &mut last_hop_t));
+                for _ in 0..90 {
+                    sim.update(1.0 / 60.0, viewport, [0.0; 3]);
+                    sim.deform_all_visible();
+                    let bot = deformed_bottom_screen_y(&sim, viewport);
+                    assert!(
+                        bot >= viewport[1],
+                        "{filename} at {w}x{h} exposed bottom gap on single hop: {bot} < {}",
+                        viewport[1]
+                    );
+                }
+
+                // Rapid sustained tapping gated by HOP_COOLDOWN_SECS
+                sim.settle(0.5, viewport, [0.0; 3]);
+                let mut last_hop_t = f64::NEG_INFINITY;
+                for _ in 0..90 {
+                    maybe_trigger_hop(&mut sim, &mut last_hop_t);
+                    sim.update(1.0 / 60.0, viewport, [0.0; 3]);
+                    sim.deform_all_visible();
+                    let bot = deformed_bottom_screen_y(&sim, viewport);
+                    assert!(
+                        bot >= viewport[1],
+                        "{filename} at {w}x{h} exposed bottom gap on rapid hops: {bot} < {}",
+                        viewport[1]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hop_cooldown_blocks_sub_cooldown_retaps() {
+        let viewport = [684.0, 1100.0];
+        let mut sim = load_bundled_sim("sull.gaksi", 684, 1100);
+        sim.settle(0.1, viewport, [0.0; 3]);
+
+        let mut last_hop_t = f64::NEG_INFINITY;
+        assert!(maybe_trigger_hop(&mut sim, &mut last_hop_t));
+        assert!(!maybe_trigger_hop(&mut sim, &mut last_hop_t));
+
+        sim.update(0.05, viewport, [0.0; 3]);
+        assert!(!maybe_trigger_hop(&mut sim, &mut last_hop_t));
+
+        // Advance past HOP_COOLDOWN_SECS (note: RigSimulation::update clamps dt to 0.05s).
+        sim.update(0.05, viewport, [0.0; 3]);
+        sim.update(0.05, viewport, [0.0; 3]);
+        assert!(maybe_trigger_hop(&mut sim, &mut last_hop_t));
     }
 }
