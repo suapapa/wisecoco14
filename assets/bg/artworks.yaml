@@ -1,0 +1,441 @@
+# 3840x1100 Bar-Type Monitor Public Domain / CC0 Masterpiece Collection
+# All image resolutions are verified >= 3840x1100 px for lossless downscaling/cropping.
+
+target_display:
+  resolution: 3840x1100
+  width: 3840
+  height: 1100
+  aspect_ratio: 3.49
+  notes: "모든 항목은 가로 3840px, 세로 1100px 이상 원본 해상도가 확인된 퍼블릭 도메인(PD) 또는 CC0 명화입니다. direct_download 링크는 Wikimedia Commons의 Special:FilePath 엔드포인트로, 브라우저나 curl -L / wget 등을 통해 원본 고해상도 이미지로 바로 리다이렉트됩니다."
+artworks:
+  - id: monet-water-lilies-agapanthus
+    title: Water Lilies (Agapanthus)
+    title_ko: 수련 (아가판서스)
+    artist:
+      name: Claude Monet
+      name_ko: 클로드 모네
+      lifespan: 1840-1926
+      nationality: French
+    year: c. 1915-1926
+    category: western_panoramic
+    tone: cool_violet_blue
+    medium: Oil on canvas
+    physical_dimensions_cm: 201.3 x 425.6
+    source:
+      institution: The Cleveland Museum of Art
+      accession_number: "1960.81"
+    license: CC0 1.0 (Public Domain)
+    image:
+      width: 15356
+      height: 7576
+      aspect_ratio: 2.03
+      format: JPEG
+      crop_guide_3840x1100: "상하 여백이 균일한 수면 구도라 중앙 또는 하단 수련 영역을 3.49:1로 크롭해도 자연스러움"
+    links:
+      museum_page: "https://www.clevelandart.org/art/1960.81"
+      commons_page: "https://commons.wikimedia.org/wiki/File:Water_Lilies_(Agapanthus),_by_Claude_Monet,_Cleveland_Museum_of_Art,_1960.81.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Water_Lilies_(Agapanthus),_by_Claude_Monet,_Cleveland_Museum_of_Art,_1960.81.jpg"
+    local_files:
+      - monet-water-lilies-agapanthus.jpg
+  - id: monet-water-lilies-setting-sun
+    title: "The Water Lilies: Setting Sun (Soleil couchant)"
+    title_ko: "수련: 석양"
+    artist:
+      name: Claude Monet
+      name_ko: 클로드 모네
+      lifespan: 1840-1926
+      nationality: French
+    year: 1920-1926
+    category: western_panoramic
+    tone: warm_sunset_violet
+    medium: Oil on canvas
+    physical_dimensions_cm: 200.0 x 600.0
+    source:
+      institution: "Musée de l'Orangerie"
+      accession_number: INV 20103
+    license: Public Domain
+    image:
+      width: 8714
+      height: 2892
+      aspect_ratio: 3.01
+      format: JPEG
+      crop_guide_3840x1100: "원본 비율(3.01:1)이 3840x1100(3.49:1)과 매우 근접해 최소 크롭으로 전체 구도 유지 가능"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Claude_Monet_-_The_Water_Lilies_-_Setting_Sun_-_Google_Art_Project.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Claude_Monet_-_The_Water_Lilies_-_Setting_Sun_-_Google_Art_Project.jpg"
+    local_files:
+      - monet-water-lilies-setting-sun.jpg
+  - id: monet-water-lilies-morning
+    title: "The Water Lilies: Morning (Matin)"
+    title_ko: "수련: 아침"
+    artist:
+      name: Claude Monet
+      name_ko: 클로드 모네
+      lifespan: 1840-1926
+      nationality: French
+    year: 1920-1926
+    category: western_panoramic
+    tone: bright_pastel_blue
+    medium: Oil on canvas
+    physical_dimensions_cm: 200.0 x 1275.0
+    source:
+      institution: "Musée de l'Orangerie"
+      accession_number: Room 1
+    license: Public Domain
+    image:
+      width: 8902
+      height: 1402
+      aspect_ratio: 6.35
+      format: JPEG
+      crop_guide_3840x1100: "초광폭 벽화(6.35:1)이므로 세로 1402px을 살려 가로 4895px 구간을 잘라 3840x1100으로 리사이즈 권장"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Claude_Monet_-_The_Water_Lilies_-_Morning_-_Google_Art_Project.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Claude_Monet_-_The_Water_Lilies_-_Morning_-_Google_Art_Project.jpg"
+    local_files:
+      - monet-water-lilies-morning-01.jpg
+      - monet-water-lilies-morning-02.jpg
+  - id: monet-water-lilies-clouds
+    title: "The Water Lilies: The Clouds (Les Nuages)"
+    title_ko: "수련: 구름"
+    artist:
+      name: Claude Monet
+      name_ko: 클로드 모네
+      lifespan: 1840-1926
+      nationality: French
+    year: 1920-1926
+    category: western_panoramic
+    tone: moody_blue_slate
+    medium: Oil on canvas
+    physical_dimensions_cm: 200.0 x 1275.0
+    source:
+      institution: "Musée de l'Orangerie"
+      accession_number: INV 20100
+    license: Public Domain
+    image:
+      width: 8889
+      height: 1345
+      aspect_ratio: 6.61
+      format: JPEG
+      crop_guide_3840x1100: 차분한 청회색 수면 구간을 가로 4695x1345px 단위로 잘라 3840x1100으로 다운스케일 권장
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Claude_Monet_-_The_Water_Lilies_-_The_Clouds_-_Google_Art_Project.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Claude_Monet_-_The_Water_Lilies_-_The_Clouds_-_Google_Art_Project.jpg"
+    local_files:
+      - monet-water-lilies-clouds-01.jpg
+      - monet-water-lilies-clouds-02.jpg
+  - id: church-niagara-1857
+    title: Niagara
+    title_ko: 나이아가라
+    artist:
+      name: Frederic Edwin Church
+      name_ko: 프레더릭 에드윈 처치
+      lifespan: 1826-1900
+      nationality: American
+    year: "1857"
+    category: western_landscape
+    tone: natural_emerald_sky
+    medium: Oil on canvas
+    physical_dimensions_cm: 101.6 x 229.9
+    source:
+      institution: "National Gallery of Art, Washington, D.C."
+      accession_number: 2014.79.10
+    license: Public Domain (NGA Open Access)
+    image:
+      width: 27911
+      height: 12955
+      aspect_ratio: 2.15
+      format: JPEG
+      crop_guide_3840x1100: 수평선과 폭포 낙하선을 중앙에 두고 상단 하늘과 하단 물보라를 일부 크롭
+    links:
+      museum_page: "https://www.nga.gov/artworks/166436-niagara"
+      commons_page: "https://commons.wikimedia.org/wiki/File:Frederic_Edwin_Church_-_Niagara_Falls_-_WGA04867.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Frederic_Edwin_Church_-_Niagara_Falls_-_WGA04867.jpg"
+    local_files:
+      - church-niagara-1857.jpg
+  - id: vangogh-wheatfield-with-crows
+    title: Wheatfield with Crows (Korenveld met kraaien)
+    title_ko: 까마귀가 나는 밀밭
+    artist:
+      name: Vincent van Gogh
+      name_ko: 빈센트 반 고흐
+      lifespan: 1853-1890
+      nationality: Dutch
+    year: "1890"
+    category: western_landscape
+    tone: high_contrast_cobalt_gold
+    medium: Oil on canvas
+    physical_dimensions_cm: 50.2 x 103.0
+    source:
+      institution: "Van Gogh Museum, Amsterdam"
+      accession_number: s0149V1962
+    license: Public Domain
+    image:
+      width: 7762
+      height: 3718
+      aspect_ratio: 2.09
+      format: JPEG
+      crop_guide_3840x1100: "지평선과 까마귀 떼가 지나가는 중단부를 중심으로 3.49:1 크롭"
+    links:
+      museum_page: "https://www.vangoghmuseum.nl/en/collection/s0149V1962"
+      commons_page: "https://commons.wikimedia.org/wiki/File:Korenveld_met_kraaien_-_s0149V1962_-_Van_Gogh_Museum.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Korenveld_met_kraaien_-_s0149V1962_-_Van_Gogh_Museum.jpg"
+    local_files:
+      - vangogh-wheatfield-with-crows.jpg
+  - id: tohaku-pine-trees-right
+    title: Pine Trees (Shōrin-zu byōbu) - Right Screen
+    title_ko: 송림도 병풍 (우척)
+    artist:
+      name: Hasegawa Tōhaku
+      name_ko: 하세가와 도하쿠
+      lifespan: 1539-1610
+      nationality: Japanese
+    year: 16th century
+    category: east_asian_folding_screen
+    tone: minimal_monochrome_ink
+    medium: Six-panel folding screen; ink on paper
+    physical_dimensions_cm: 156.8 x 356.0
+    source:
+      institution: Tokyo National Museum
+      accession_number: A10471
+    license: Public Domain
+    image:
+      width: 16723
+      height: 7828
+      aspect_ratio: 2.14
+      format: JPEG
+      crop_guide_3840x1100: "여백이 넓어 위젯·대시보드 배경에 최적. 좌척과 가로로 이어 붙이면 4.28:1 초와이드 구성도 가능"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_right_hand_screen.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_right_hand_screen.jpg"
+    local_files:
+      - tohaku-pine-trees-right.jpg
+      - tohaku-pine-trees-diptych.jpg
+  - id: tohaku-pine-trees-left
+    title: Pine Trees (Shōrin-zu byōbu) - Left Screen
+    title_ko: 송림도 병풍 (좌척)
+    artist:
+      name: Hasegawa Tōhaku
+      name_ko: 하세가와 도하쿠
+      lifespan: 1539-1610
+      nationality: Japanese
+    year: 16th century
+    category: east_asian_folding_screen
+    tone: minimal_monochrome_ink
+    medium: Six-panel folding screen; ink on paper
+    physical_dimensions_cm: 156.8 x 356.0
+    source:
+      institution: Tokyo National Museum
+      accession_number: A10471
+    license: Public Domain
+    image:
+      width: 16729
+      height: 7817
+      aspect_ratio: 2.14
+      format: JPEG
+      crop_guide_3840x1100: "우척(tohaku-pine-trees-right)과 나란히 병합 후 3.49:1로 중앙 크롭 시 원작의 쌍폭 구도를 온전히 활용 가능"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_left_hand_screen.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Hasegawa_Tohaku_-_Pine_Trees_(Sh%C5%8Drin-zu_by%C5%8Dbu)_-_left_hand_screen.jpg"
+    local_files:
+      - tohaku-pine-trees-left.jpg
+      - tohaku-pine-trees-diptych.jpg
+  - id: eitoku-cypress-trees
+    title: Cypress Trees (Hinoki-zu byōbu)
+    title_ko: 회나무도 병풍
+    artist:
+      name: Kanō Eitoku
+      name_ko: 가노 에이토쿠
+      lifespan: 1543-1590
+      nationality: Japanese
+    year: c. 1590
+    category: east_asian_folding_screen
+    tone: rich_gold_dark_green
+    medium: "Eight-panel folding screen; ink, color, and gold leaf on paper"
+    physical_dimensions_cm: 169.5 x 460.5
+    source:
+      institution: Tokyo National Museum
+      accession_number: A-1069
+    license: Public Domain
+    image:
+      width: 20880
+      height: 7822
+      aspect_ratio: 2.67
+      format: JPEG
+      crop_guide_3840x1100: "8폭 병풍(2.67:1)이라 상하 소폭 크롭만으로 역동적인 노송 줄기 구도를 깔끔하게 담을 수 있음"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Kano_Eitoku_-_Cypress_Trees.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Kano_Eitoku_-_Cypress_Trees.jpg"
+    local_files:
+      - eitoku-cypress-trees.jpg
+  - id: angyeon-mongyudowondo
+    title: Dream Journey to the Peach Blossom Land
+    title_ko: 몽유도원도 (夢遊桃源圖)
+    artist:
+      name: An Gyeon
+      name_ko: 안견
+      lifespan: 15th century
+      nationality: Korean (Joseon)
+    year: "1447"
+    category: east_asian_handscroll
+    tone: warm_sepia_ink
+    medium: Handscroll; ink and light color on silk
+    physical_dimensions_cm: 38.7 x 106.5
+    source:
+      institution: Tenri University Central Library
+      accession_number: null
+    license: Public Domain
+    image:
+      width: 8773
+      height: 3185
+      aspect_ratio: 2.75
+      format: JPEG
+      crop_guide_3840x1100: "원본 비율 2.75:1로 상하 여백을 소폭 정리하면 좌측 현실계에서 우측 도원경으로 이어지는 흐름을 그대로 유지"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Mongyudowondo.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Mongyudowondo.jpg"
+    local_files:
+      - angyeon-mongyudowondo.jpg
+  - id: quding-summer-mountains
+    title: Summer Mountains
+    title_ko: 하산도 (夏山圖)
+    artist:
+      name: Attributed to Qu Ding
+      name_ko: 전(傳) 굴정
+      lifespan: active c. 1023-1056
+      nationality: Chinese (Northern Song)
+    year: c. 1050
+    category: east_asian_handscroll
+    tone: muted_ink_silk
+    medium: Handscroll; ink and color on silk
+    physical_dimensions_cm: 45.4 x 115.3
+    source:
+      institution: The Metropolitan Museum of Art
+      accession_number: 1973.120.1
+    license: CC0 1.0 (The Met Open Access)
+    image:
+      width: 5551
+      height: 1768
+      aspect_ratio: 3.14
+      format: JPEG
+      crop_guide_3840x1100: "비율 3.14:1로 3840x1100(3.49:1)과 거의 일치해 크롭 손실이 가장 적은 산수화 중 하나"
+    links:
+      museum_page: "https://www.metmuseum.org/art/collection/search/39915"
+      commons_page: "https://commons.wikimedia.org/wiki/File:Qu_Ding,_Summer_Mountains,_Metmuseum,_NY.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Qu_Ding,_Summer_Mountains,_Metmuseum,_NY.jpg"
+    local_files:
+      - quding-summer-mountains.jpg
+  - id: wang-ximeng-thousand-li
+    title: A Thousand Li of Rivers and Mountains
+    title_ko: 천리강산도 (千里江山圖)
+    artist:
+      name: Wang Ximeng
+      name_ko: 왕희맹
+      lifespan: 1096-1119
+      nationality: Chinese (Northern Song)
+    year: "1113"
+    category: east_asian_handscroll
+    tone: blue_green_gold_silk
+    medium: Handscroll; ink and mineral pigments on silk
+    physical_dimensions_cm: 51.3 x 1191.5
+    source:
+      institution: "The Palace Museum, Beijing"
+      accession_number: null
+    license: Public Domain
+    image:
+      width: 39974
+      height: 1600
+      aspect_ratio: 24.98
+      format: JPEG
+      crop_guide_3840x1100: 초장편 청록산수 두루마리로 5585x1600px 단위로 분할하면 3840x1100 배경화면을 7장 이상 연속 제작 가능
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Wang_Ximeng._A_Thousand_Li_of_Rivers_and_Mountains._(Complete,_51,3x1191,5_cm)._1113._Palace_museum,_Beijing.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Wang_Ximeng._A_Thousand_Li_of_Rivers_and_Mountains._(Complete,_51,3x1191,5_cm)._1113._Palace_museum,_Beijing.jpg"
+    local_files:
+      - wang-ximeng-thousand-li-01.jpg
+      - wang-ximeng-thousand-li-02.jpg
+      - wang-ximeng-thousand-li-03.jpg
+      - wang-ximeng-thousand-li-04.jpg
+      - wang-ximeng-thousand-li-05.jpg
+      - wang-ximeng-thousand-li-06.jpg
+      - wang-ximeng-thousand-li-07.jpg
+  - id: zhang-zeduan-qingming-song
+    title: Along the River During the Qingming Festival (Northern Song Original)
+    title_ko: 청명상하도 (북송 원본)
+    artist:
+      name: Zhang Zeduan
+      name_ko: 장택단
+      lifespan: 1085-1145
+      nationality: Chinese (Northern Song)
+    year: Early 12th century
+    category: east_asian_handscroll
+    tone: warm_antique_silk
+    medium: Handscroll; ink and color on silk
+    physical_dimensions_cm: 24.8 x 528.7
+    source:
+      institution: "The Palace Museum, Beijing"
+      accession_number: null
+    license: Public Domain
+    image:
+      width: 38414
+      height: 1800
+      aspect_ratio: 21.34
+      format: JPEG
+      crop_guide_3840x1100: 6284x1800px 창으로 슬라이딩 크롭하여 시간대별 슬라이드쇼(교외→홍교→성문→시가) 구성에 적합
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Alongtheriver_QingMing.jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Alongtheriver_QingMing.jpg"
+    local_files:
+      - zhang-zeduan-qingming-song-01.jpg
+      - zhang-zeduan-qingming-song-02.jpg
+      - zhang-zeduan-qingming-song-03.jpg
+      - zhang-zeduan-qingming-song-04.jpg
+      - zhang-zeduan-qingming-song-05.jpg
+      - zhang-zeduan-qingming-song-06.jpg
+      - zhang-zeduan-qingming-song-07.jpg
+  - id: qing-court-qingming
+    title: Along the River During the Qingming Festival (Qing Court Version)
+    title_ko: 청명상하도 (청원본)
+    artist:
+      name: "Chen Mei, Sun Hu, Jin Kun, Dai Hong, Cheng Zhidao"
+      name_ko: "진매, 손호, 김곤, 대홍, 정지도 (청대 궁정화가 5인)"
+      lifespan: 18th century
+      nationality: Chinese (Qing)
+    year: "1736"
+    category: east_asian_handscroll
+    tone: detailed_color_silk
+    medium: Handscroll; ink and color on silk
+    physical_dimensions_cm: 35.6 x 1152.8
+    source:
+      institution: "National Palace Museum, Taipei"
+      accession_number: 故-畫-001110-00000
+    license: Public Domain
+    image:
+      width: 56531
+      height: 1700
+      aspect_ratio: 33.25
+      format: JPEG
+      crop_guide_3840x1100: "가로 56,531px 초고해상도(약 99MB). 5935x1700px 구간별로 잘라 3840x1100으로 리사이즈하면 선명도가 매우 높음"
+    links:
+      museum_page: null
+      commons_page: "https://commons.wikimedia.org/wiki/File:Along_the_River_During_the_Qingming_Festival_(Qing_Court_Version).jpg"
+      direct_download: "https://commons.wikimedia.org/wiki/Special:FilePath/Along_the_River_During_the_Qingming_Festival_(Qing_Court_Version).jpg"
+    local_files:
+      - qing-court-qingming-01.jpg
+      - qing-court-qingming-02.jpg
+      - qing-court-qingming-03.jpg
+      - qing-court-qingming-04.jpg
+      - qing-court-qingming-05.jpg
+      - qing-court-qingming-06.jpg
+      - qing-court-qingming-07.jpg
+      - qing-court-qingming-08.jpg
+      - qing-court-qingming-09.jpg
+      - qing-court-qingming-10.jpg
