@@ -1,6 +1,6 @@
 [package]
 name = "wisecoco-dashboard"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Native high-FPS Rust dashboard for Wisecoco 14\" (3840x1100) Tier 2 exclusive framebuffer"
 
