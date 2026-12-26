@@ -1,0 +1,650 @@
+import AppKit
+import ApplicationServices
+import Darwin
+import Foundation
+import TouchCore
+
+@main
+struct WisecocoBarEntry {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}
+
+enum OperatingMode: Sendable {
+    case dashboard
+    case osExtended
+}
+
+final class SingleInstanceLock {
+    private var fd: Int32 = -1
+
+    init?(path: String) {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let descriptor = open(path, O_CREAT | O_RDWR, 0o600)
+        guard descriptor >= 0 else { return nil }
+        if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            close(descriptor)
+            return nil
+        }
+        self.fd = descriptor
+    }
+
+    deinit {
+        if fd >= 0 {
+            flock(fd, LOCK_UN)
+            close(fd)
+        }
+    }
+}
+
+final class ManagedChild: @unchecked Sendable {
+    let name: String
+    let executableURL: URL
+    let arguments: [String]
+    let environment: [String: String]
+    let logURL: URL
+    let onStateChange: @Sendable () -> Void
+
+    private let lock = NSLock()
+    private var process: Process?
+    private var logHandle: FileHandle?
+    private var startedAt: Date?
+    private var crashCount = 0
+    private var wanted = false
+    private var shuttingDown = false
+    private var generation = 0
+    private var restartWorkItem: DispatchWorkItem?
+
+    init(
+        name: String,
+        executableURL: URL,
+        arguments: [String],
+        environment: [String: String] = [:],
+        logURL: URL,
+        onStateChange: @escaping @Sendable () -> Void
+    ) {
+        self.name = name
+        self.executableURL = executableURL
+        self.arguments = arguments
+        self.environment = environment
+        self.logURL = logURL
+        self.onStateChange = onStateChange
+    }
+
+    var isRunning: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return process?.isRunning == true
+    }
+
+    func start() {
+        lock.lock()
+        wanted = true
+        shuttingDown = false
+        restartWorkItem?.cancel()
+        restartWorkItem = nil
+        if process?.isRunning == true {
+            lock.unlock()
+            return
+        }
+        generation &+= 1
+        let gen = generation
+        lock.unlock()
+        launchProcess(generation: gen)
+    }
+
+    func stop(timeout: TimeInterval = 2.0) {
+        lock.lock()
+        wanted = false
+        shuttingDown = true
+        generation &+= 1
+        restartWorkItem?.cancel()
+        restartWorkItem = nil
+        let proc = process
+        let handle = logHandle
+        process = nil
+        logHandle = nil
+        lock.unlock()
+
+        if let proc, proc.isRunning {
+            proc.terminate()
+            let deadline = Date().addingTimeInterval(timeout)
+            while proc.isRunning && Date() < deadline {
+                usleep(50_000)
+            }
+            if proc.isRunning {
+                kill(proc.processIdentifier, SIGKILL)
+                proc.waitUntilExit()
+            }
+        }
+        try? handle?.close()
+        onStateChange()
+    }
+
+    func restart() {
+        stop()
+        start()
+    }
+
+    private func launchProcess(generation expectedGen: Int) {
+        guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+            NSLog("[WisecocoBar] Missing executable: %@", executableURL.path)
+            onStateChange()
+            return
+        }
+
+        let fm = FileManager.default
+        try? fm.createDirectory(
+            at: logURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        if !fm.fileExists(atPath: logURL.path) {
+            fm.createFile(atPath: logURL.path, contents: nil)
+        }
+        let handle = try? FileHandle(forWritingTo: logURL)
+        _ = try? handle?.seekToEnd()
+        if let banner = "\n--- [WisecocoBar] launching \(name) at \(ISO8601DateFormatter().string(from: Date())) ---\n"
+            .data(using: .utf8)
+        {
+            try? handle?.write(contentsOf: banner)
+        }
+
+        let proc = Process()
+        proc.executableURL = executableURL
+        proc.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        for (k, v) in environment {
+            env[k] = v
+        }
+        proc.environment = env
+        if let handle {
+            proc.standardOutput = handle
+            proc.standardError = handle
+        }
+
+        proc.terminationHandler = { [weak self] finished in
+            guard let self else { return }
+            self.handleTermination(status: finished.terminationStatus, generation: expectedGen)
+        }
+
+        do {
+            try proc.run()
+        } catch {
+            NSLog("[WisecocoBar] Failed to launch %@: %@", name, error.localizedDescription)
+            try? handle?.close()
+            onStateChange()
+            return
+        }
+
+        lock.lock()
+        guard expectedGen == generation && wanted && !shuttingDown else {
+            lock.unlock()
+            if proc.isRunning { proc.terminate() }
+            try? handle?.close()
+            return
+        }
+        self.process = proc
+        self.logHandle = handle
+        self.startedAt = Date()
+        lock.unlock()
+        onStateChange()
+    }
+
+    private func handleTermination(status: Int32, generation endedGen: Int) {
+        lock.lock()
+        guard endedGen == generation else {
+            lock.unlock()
+            return
+        }
+        let uptime = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        try? logHandle?.close()
+        logHandle = nil
+        process = nil
+        startedAt = nil
+
+        guard wanted && !shuttingDown else {
+            lock.unlock()
+            onStateChange()
+            return
+        }
+
+        if uptime >= 30.0 {
+            crashCount = 0
+        } else {
+            crashCount += 1
+        }
+        let backoff: TimeInterval
+        switch crashCount {
+        case ...1: backoff = 1.0
+        case 2: backoff = 2.0
+        default: backoff = 5.0
+        }
+        NSLog(
+            "[WisecocoBar] %@ exited (status=%d, uptime=%.1fs); restarting in %.0fs",
+            name, status, uptime, backoff
+        )
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let shouldLaunch = self.wanted && !self.shuttingDown && self.generation == endedGen
+            self.restartWorkItem = nil
+            self.lock.unlock()
+            if shouldLaunch {
+                self.launchProcess(generation: endedGen)
+            }
+        }
+        restartWorkItem = work
+        lock.unlock()
+        onStateChange()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + backoff, execute: work)
+    }
+}
+
+final class ProcessSupervisor: @unchecked Sendable {
+    let daemon: ManagedChild
+    let dashboard: ManagedChild
+    let ctlURL: URL
+    let logDir: URL
+    let defaultConfigURL: URL?
+
+    private let stateLock = NSLock()
+    private var currentMode: OperatingMode = .dashboard
+    private let workQueue = DispatchQueue(label: "dev.homin.wisecoco-bar.supervisor")
+    private let onStateChange: @Sendable () -> Void
+
+    init(onStateChange: @escaping @Sendable () -> Void) {
+        self.onStateChange = onStateChange
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        self.logDir = home.appendingPathComponent("Library/Logs/WisecocoBar", isDirectory: true)
+
+        let exeDir = Bundle.main.executableURL?.deletingLastPathComponent()
+            ?? URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        let bardURL = exeDir.appendingPathComponent("wisecoco-bard")
+        let dashboardURL = exeDir.appendingPathComponent("wisecoco-dashboard")
+        self.ctlURL = exeDir.appendingPathComponent("wisecoco-ctl")
+
+        let resourcesURL = Bundle.main.resourceURL
+        let assetsURL = resourcesURL?.appendingPathComponent("assets", isDirectory: true)
+        let bundledDefault = resourcesURL?.appendingPathComponent("dashboard.default.yaml")
+        self.defaultConfigURL = bundledDefault.flatMap {
+            FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
+        }
+
+        var dashEnv: [String: String] = [:]
+        if let assetsURL, FileManager.default.fileExists(atPath: assetsURL.path) {
+            dashEnv["WISECOCO_ASSETS_DIR"] = assetsURL.path
+        }
+
+        self.daemon = ManagedChild(
+            name: "wisecoco-bard",
+            executableURL: bardURL,
+            arguments: ["--seize"],
+            logURL: logDir.appendingPathComponent("bard.log"),
+            onStateChange: onStateChange
+        )
+        self.dashboard = ManagedChild(
+            name: "wisecoco-dashboard",
+            executableURL: dashboardURL,
+            arguments: [],
+            environment: dashEnv,
+            logURL: logDir.appendingPathComponent("dashboard.log"),
+            onStateChange: onStateChange
+        )
+    }
+
+    var mode: OperatingMode {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return currentMode
+    }
+
+    func startAll() {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.daemon.start()
+            self.waitForSocket(timeout: 8.0)
+            if self.mode == .dashboard {
+                self.dashboard.start()
+            }
+            self.onStateChange()
+        }
+    }
+
+    func setMode(_ newMode: OperatingMode) {
+        stateLock.lock()
+        currentMode = newMode
+        stateLock.unlock()
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            switch newMode {
+            case .dashboard:
+                self.daemon.start()
+                self.waitForSocket(timeout: 8.0)
+                self.dashboard.start()
+            case .osExtended:
+                self.dashboard.stop()
+                self.daemon.start()
+                self.waitForSocket(timeout: 5.0)
+                self.runCtl(arguments: ["mode", "os"])
+            }
+            self.onStateChange()
+        }
+    }
+
+    func restartDashboard() {
+        stateLock.lock()
+        currentMode = .dashboard
+        stateLock.unlock()
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.daemon.start()
+            self.waitForSocket(timeout: 5.0)
+            self.dashboard.restart()
+            self.onStateChange()
+        }
+    }
+
+    func restartAll() {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.dashboard.stop()
+            self.daemon.restart()
+            self.waitForSocket(timeout: 8.0)
+            if self.mode == .dashboard {
+                self.dashboard.start()
+            }
+            self.onStateChange()
+        }
+    }
+
+    func stopAllSync() {
+        dashboard.stop(timeout: 2.0)
+        daemon.stop(timeout: 2.0)
+    }
+
+    private func waitForSocket(timeout: TimeInterval) {
+        let sockPath = IPCFraming.defaultSocketPath
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: sockPath) {
+                return
+            }
+            usleep(100_000)
+        }
+    }
+
+    private func runCtl(arguments: [String]) {
+        guard FileManager.default.isExecutableFile(atPath: ctlURL.path) else { return }
+        let proc = Process()
+        proc.executableURL = ctlURL
+        proc.arguments = arguments
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+        proc.waitUntilExit()
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var lock: SingleInstanceLock?
+    private var statusItem: NSStatusItem?
+    private var statusHeaderItem: NSMenuItem?
+    private var dashboardModeItem: NSMenuItem?
+    private var osModeItem: NSMenuItem?
+    private var supervisor: ProcessSupervisor?
+    private var sigIntSource: DispatchSourceSignal?
+    private var sigTermSource: DispatchSourceSignal?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let lockPath = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/WisecocoBar/run/app.lock")
+            .path
+        guard let instanceLock = SingleInstanceLock(path: lockPath) else {
+            NSLog("[WisecocoBar] Another instance is already running; exiting.")
+            NSApp.terminate(nil)
+            return
+        }
+        self.lock = instanceLock
+
+        let sup = ProcessSupervisor { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.refreshMenuState()
+            }
+        }
+        self.supervisor = sup
+
+        buildStatusBar()
+        installSignalHandlers()
+
+        _ = AXIsProcessTrustedWithOptions(nil)
+        sup.startAll()
+        refreshMenuState()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        supervisor?.stopAllSync()
+    }
+
+    private func buildStatusBar() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            if let img = NSImage(
+                systemSymbolName: "rectangle.inset.bottomleft.filled",
+                accessibilityDescription: "WisecocoBar"
+            ) {
+                img.isTemplate = true
+                button.image = img
+            } else {
+                button.title = "WC"
+            }
+            button.toolTip = "WisecocoBar"
+        }
+
+        let menu = NSMenu()
+        let header = NSMenuItem(title: "WisecocoBar · 시작 중...", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        self.statusHeaderItem = header
+
+        menu.addItem(.separator())
+
+        let dashItem = NSMenuItem(
+            title: "대시보드 모드 (Tier 2)",
+            action: #selector(selectDashboardMode),
+            keyEquivalent: ""
+        )
+        dashItem.target = self
+        menu.addItem(dashItem)
+        self.dashboardModeItem = dashItem
+
+        let osItem = NSMenuItem(
+            title: "OS 확장 모니터 모드 (Tier 1)",
+            action: #selector(selectOSMode),
+            keyEquivalent: ""
+        )
+        osItem.target = self
+        menu.addItem(osItem)
+        self.osModeItem = osItem
+
+        menu.addItem(.separator())
+
+        let restartDash = NSMenuItem(
+            title: "대시보드 재시작",
+            action: #selector(restartDashboard),
+            keyEquivalent: "r"
+        )
+        restartDash.target = self
+        menu.addItem(restartDash)
+
+        let restartAllItem = NSMenuItem(
+            title: "전체 재시작 (데몬 + 대시보드)",
+            action: #selector(restartAll),
+            keyEquivalent: ""
+        )
+        restartAllItem.target = self
+        menu.addItem(restartAllItem)
+
+        menu.addItem(.separator())
+
+        let openCfg = NSMenuItem(
+            title: "설정 열기 (dashboard.yaml)",
+            action: #selector(openConfig),
+            keyEquivalent: ","
+        )
+        openCfg.target = self
+        menu.addItem(openCfg)
+
+        let openLogs = NSMenuItem(
+            title: "로그 폴더 열기",
+            action: #selector(openLogFolder),
+            keyEquivalent: ""
+        )
+        openLogs.target = self
+        menu.addItem(openLogs)
+
+        let permsItem = NSMenuItem(title: "macOS 권한 설정 열기", action: nil, keyEquivalent: "")
+        let permsMenu = NSMenu()
+        let axItem = NSMenuItem(
+            title: "손쉬운 사용 (Accessibility)",
+            action: #selector(openAccessibilitySettings),
+            keyEquivalent: ""
+        )
+        axItem.target = self
+        permsMenu.addItem(axItem)
+        let imItem = NSMenuItem(
+            title: "입력 모니터링 (Input Monitoring)",
+            action: #selector(openInputMonitoringSettings),
+            keyEquivalent: ""
+        )
+        imItem.target = self
+        permsMenu.addItem(imItem)
+        permsItem.submenu = permsMenu
+        menu.addItem(permsItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(
+            title: "종료",
+            action: #selector(quitApp),
+            keyEquivalent: "q"
+        )
+        quitItem.target = self
+        menu.addItem(quitItem)
+
+        item.menu = menu
+        self.statusItem = item
+    }
+
+    private func refreshMenuState() {
+        guard let sup = supervisor else { return }
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let mode = sup.mode
+        let stateText: String
+        switch mode {
+        case .dashboard:
+            if sup.daemon.isRunning && sup.dashboard.isRunning {
+                stateText = "대시보드 실행 중"
+            } else if sup.daemon.isRunning {
+                stateText = "대시보드 시작 중..."
+            } else {
+                stateText = "데몬 대기 중..."
+            }
+        case .osExtended:
+            stateText = sup.daemon.isRunning ? "OS 확장 모드" : "데몬 대기 중..."
+        }
+        statusHeaderItem?.title = "WisecocoBar v\(version) · \(stateText)"
+        dashboardModeItem?.state = (mode == .dashboard) ? .on : .off
+        osModeItem?.state = (mode == .osExtended) ? .on : .off
+    }
+
+    private func installSignalHandlers() {
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+        let onTerm: @Sendable () -> Void = {
+            Task { @MainActor in
+                NSApp.terminate(nil)
+            }
+        }
+        let sInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        sInt.setEventHandler(handler: onTerm)
+        sInt.resume()
+        let sTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        sTerm.setEventHandler(handler: onTerm)
+        sTerm.resume()
+        self.sigIntSource = sInt
+        self.sigTermSource = sTerm
+    }
+
+    @objc private func selectDashboardMode() {
+        supervisor?.setMode(.dashboard)
+        refreshMenuState()
+    }
+
+    @objc private func selectOSMode() {
+        supervisor?.setMode(.osExtended)
+        refreshMenuState()
+    }
+
+    @objc private func restartDashboard() {
+        supervisor?.restartDashboard()
+        refreshMenuState()
+    }
+
+    @objc private func restartAll() {
+        supervisor?.restartAll()
+        refreshMenuState()
+    }
+
+    @objc private func openConfig() {
+        let fm = FileManager.default
+        let cfgURL = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/wisecoco14/dashboard.yaml")
+        if !fm.fileExists(atPath: cfgURL.path) {
+            try? fm.createDirectory(
+                at: cfgURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if let defURL = supervisor?.defaultConfigURL {
+                try? fm.copyItem(at: defURL, to: cfgURL)
+            }
+        }
+        NSWorkspace.shared.open(cfgURL)
+    }
+
+    @objc private func openLogFolder() {
+        guard let dir = supervisor?.logDir else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
+    }
+
+    @objc private func openAccessibilitySettings() {
+        if let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        ) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func openInputMonitoringSettings() {
+        if let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+        ) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+}

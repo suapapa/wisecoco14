@@ -17,6 +17,9 @@ xcuserdata/
 # Rust
 target/
 
+# Packaging
+dist/
+
 # Python
 __pycache__/
 *.py[cod]

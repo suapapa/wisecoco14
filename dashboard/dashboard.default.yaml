@@ -9,12 +9,12 @@ display:
   button_opacity: 0.48
 
 background:
-  directory: "/Users/suapapa/ws_suapapa/wisecoco14/assets/bg"
-  metadata: "/Users/suapapa/ws_suapapa/wisecoco14/assets/bg/artworks.yaml"
+  directory: "assets/bg"
+  metadata: "assets/bg/artworks.yaml"
   current: "wang-ximeng-thousand-li-03.jpg"
 
 gaksi:
-  directory: "/Users/suapapa/ws_suapapa/wisecoco14/assets/gaksi"
+  directory: "assets/gaksi"
   current: "sull.gaksi"
   transparent_background: true
 

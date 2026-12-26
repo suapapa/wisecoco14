@@ -664,6 +664,53 @@ fn run_bench(cfg: &DashboardConfig, scale: f64, frames: usize) -> Result<()> {
     Ok(())
 }
 
+fn sleep_interruptible(dur: Duration) {
+    let deadline = Instant::now() + dur;
+    while !STOP.load(Ordering::Relaxed) && Instant::now() < deadline {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(rem.min(Duration::from_millis(50)));
+    }
+}
+
+fn connect_with_retry(
+    socket_path: &str,
+    req_w: usize,
+    req_h: usize,
+    start: Instant,
+    duration_sec: f64,
+) -> Option<(FramebufferClient, TouchSubscriber)> {
+    let mut logged_wait = false;
+    while !STOP.load(Ordering::Relaxed) {
+        if duration_sec > 0.0 && start.elapsed().as_secs_f64() >= duration_sec {
+            return None;
+        }
+        match FramebufferClient::connect_exclusive(socket_path, req_w, req_h) {
+            Ok(fb) => match TouchSubscriber::connect(socket_path) {
+                Ok(touch) => {
+                    if logged_wait {
+                        println!("[ipc] connected to wisecoco-bard at {socket_path}");
+                    }
+                    return Some((fb, touch));
+                }
+                Err(e) => {
+                    if !logged_wait {
+                        eprintln!("[ipc] touch subscribe failed ({e}); waiting for wisecoco-bard...");
+                        logged_wait = true;
+                    }
+                }
+            },
+            Err(e) => {
+                if !logged_wait {
+                    eprintln!("[ipc] waiting for wisecoco-bard at {socket_path} ({e})...");
+                    logged_wait = true;
+                }
+            }
+        }
+        sleep_interruptible(Duration::from_millis(500));
+    }
+    None
+}
+
 fn main() -> Result<()> {
     let cli = parse_args()?;
     // SAFETY: Async-signal-safe atomic flag handler for clean SIGINT/SIGTERM exit.
@@ -699,34 +746,8 @@ fn main() -> Result<()> {
 
     let kbd_tx = spawn_keyboard_worker(cli.dry_run, cli.fn_mode, cli.text_mode, cli.key_delay_ms);
 
-    let mut fb = FramebufferClient::connect_exclusive(&cli.socket, req_w, req_h)
-        .context("failed to connect to wisecoco-bard exclusive framebuffer")?;
-    let w = fb.spec.width;
-    let h = fb.spec.height;
-    let stride = fb.spec.bytes_per_row;
-    let mut touch = TouchSubscriber::connect(&cli.socket).context("failed to subscribe touch")?;
-
-    let mut layout = Layout::new(
-        w,
-        h,
-        cfg.macros.tabs.len(),
-        cfg.macros.grid.columns,
-        cfg.macros.grid.rows,
-    );
     let mut fonts = FontEngine::load(cfg.display.font_path.as_deref())?;
     println!("Loaded font: {}", fonts.loaded_path.display());
-
-    let mut bgs = discover_backgrounds(&cfg.background);
-    let mut bg_idx = find_bg_index(&bgs, &cfg.background.current);
-    let mut bg = load_bg_or_fallback(bgs.get(bg_idx).map(|e| e.path.as_path()), w, h);
-
-    let mut gaksis = discover_gaksi_characters(&cfg.gaksi);
-    let mut g_idx = find_gaksi_index(&gaksis, &cfg.gaksi.current);
-    let mut gaksi_renderer = gaksis.get(g_idx).and_then(|e| {
-        OffscreenGaksi::new(&e.path, layout.gaksi_stage.w as u32, layout.gaksi_stage.h as u32)
-            .map_err(|err| eprintln!("WARN: gaksi init failed: {err:#}"))
-            .ok()
-    });
 
     let shared = Arc::new(Mutex::new(SharedState {
         sys: SystemSnapshot::default(),
@@ -755,37 +776,80 @@ fn main() -> Result<()> {
         Arc::clone(&usage_wake),
     );
 
-    let mut ui_layer = bg.clean_bgra.clone();
-    let mut active_tab_idx = cfg.active_tab_index();
-    let mut last_sys_rev = u64::MAX;
-    let mut last_weather_rev = u64::MAX;
-    let mut last_agy_rev = u64::MAX;
-    let mut last_grok_rev = u64::MAX;
-    let mut last_clock_sec = u32::MAX;
-    let mut macro_dirty = true;
-    // Sync both SHM double-buffers on startup and whenever the background changes.
-    let mut full_sync_remaining: u8 = 2;
+    let start = Instant::now();
+    let frame_interval = Duration::from_secs_f64(1.0 / cli.fps.max(1) as f64);
+
+    let mut bgs = discover_backgrounds(&cfg.background);
+    let mut bg_idx = find_bg_index(&bgs, &cfg.background.current);
+    let mut bg = load_bg_or_fallback(bgs.get(bg_idx).map(|e| e.path.as_path()), req_w, req_h);
+    let mut gaksis = discover_gaksi_characters(&cfg.gaksi);
+    let mut g_idx = find_gaksi_index(&gaksis, &cfg.gaksi.current);
+    let mut layout = Layout::new(
+        req_w,
+        req_h,
+        cfg.macros.tabs.len(),
+        cfg.macros.grid.columns,
+        cfg.macros.grid.rows,
+    );
+    let mut gaksi_renderer = gaksis.get(g_idx).and_then(|e| {
+        OffscreenGaksi::new(&e.path, layout.gaksi_stage.w as u32, layout.gaksi_stage.h as u32)
+            .map_err(|err| eprintln!("WARN: gaksi init failed: {err:#}"))
+            .ok()
+    });
+    let mut cached_dims = (req_w, req_h);
     let mut last_cfg_mtime = file_mtime(&cli.config_path);
     let mut last_cfg_check = Instant::now();
     let mut last_self_save_at = Instant::now() - Duration::from_secs(10);
 
-    let mut active_touches: HashMap<u8, (TouchTarget, Instant)> = HashMap::new();
-    let mut pressed_btn: Option<usize> = None;
-    let mut flash_btn: Option<(usize, Instant)> = None;
-    let mut last_trigger_at = Instant::now() - DEBOUNCE;
-    let mut last_touch_at = Instant::now() - Duration::from_secs(10);
-    let mut ripples: Vec<Ripple> = Vec::new();
-    let mut prev_ripple_rects: Vec<Rect> = Vec::new();
+    while let Some((mut fb, mut touch)) =
+        connect_with_retry(&cli.socket, req_w, req_h, start, cli.duration_sec)
+    {
+        let w = fb.spec.width;
+        let h = fb.spec.height;
+        let stride = fb.spec.bytes_per_row;
+        layout = Layout::new(
+            w,
+            h,
+            cfg.macros.tabs.len(),
+            cfg.macros.grid.columns,
+            cfg.macros.grid.rows,
+        );
 
-    let frame_interval = Duration::from_secs_f64(1.0 / cli.fps.max(1) as f64);
-    let start = Instant::now();
-    let mut last_tick = start;
+        if cached_dims != (w, h) {
+            cached_dims = (w, h);
+            bg = load_bg_or_fallback(bgs.get(bg_idx).map(|e| e.path.as_path()), w, h);
+            gaksi_renderer = gaksis.get(g_idx).and_then(|e| {
+                OffscreenGaksi::new(&e.path, layout.gaksi_stage.w as u32, layout.gaksi_stage.h as u32)
+                    .map_err(|err| eprintln!("WARN: gaksi init failed: {err:#}"))
+                    .ok()
+            });
+        }
 
-    println!(
-        "Running wisecoco-dashboard on {w}x{h} (target {} fps, config={})",
-        cli.fps,
-        cli.config_path.display()
-    );
+        let mut ui_layer = bg.clean_bgra.clone();
+        let mut active_tab_idx = cfg.active_tab_index();
+        let mut last_sys_rev = u64::MAX;
+        let mut last_weather_rev = u64::MAX;
+        let mut last_agy_rev = u64::MAX;
+        let mut last_grok_rev = u64::MAX;
+        let mut last_clock_sec = u32::MAX;
+        let mut macro_dirty = true;
+        // Sync both SHM double-buffers on connect and whenever background/opacity changes.
+        let mut full_sync_remaining: u8 = 2;
+
+        let mut active_touches: HashMap<u8, (TouchTarget, Instant)> = HashMap::new();
+        let mut pressed_btn: Option<usize> = None;
+        let mut flash_btn: Option<(usize, Instant)> = None;
+        let mut last_trigger_at = Instant::now() - DEBOUNCE;
+        let mut last_touch_at = Instant::now() - Duration::from_secs(10);
+        let mut ripples: Vec<Ripple> = Vec::new();
+        let mut prev_ripple_rects: Vec<Rect> = Vec::new();
+        let mut last_tick = Instant::now();
+
+        println!(
+            "Running wisecoco-dashboard on {w}x{h} (target {} fps, config={})",
+            cli.fps,
+            cli.config_path.display()
+        );
 
     while !STOP.load(Ordering::Relaxed) {
         let now = Instant::now();
@@ -869,7 +933,15 @@ fn main() -> Result<()> {
         }
 
         // Poll touch events
-        for frame in touch.poll_frames()? {
+        let frames = match touch.poll_frames() {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("[ipc] touch read error ({e}); reconnecting...");
+                sleep_interruptible(Duration::from_millis(500));
+                break;
+            }
+        };
+        for frame in frames {
             for c in frame.contacts {
                 let px = (c.norm_x * w as f64) as i32;
                 let py = (c.norm_y * h as f64) as i32;
@@ -1122,12 +1194,17 @@ fn main() -> Result<()> {
             commit_rects.push(r.to_dirty_rect());
         }
 
-        let _ = fb.commit(commit_rects)?;
+        if let Err(e) = fb.commit(commit_rects) {
+            eprintln!("[ipc] fb commit error ({e}); reconnecting...");
+            sleep_interruptible(Duration::from_millis(500));
+            break;
+        }
 
         let spent = now.elapsed();
         if spent < frame_interval {
             thread::sleep(frame_interval - spent);
         }
+    }
     }
 
     Ok(())

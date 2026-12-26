@@ -1,0 +1,204 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v0.1.0). Creates the tag on the default branch if missing."
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout wisecoco14
+        uses: actions/checkout@v7
+        with:
+          path: wisecoco14
+          fetch-depth: 0
+
+      - name: Checkout sibling gaksi crates
+        uses: actions/checkout@v7
+        with:
+          repository: suapapa/gaksi
+          path: gaksi
+          fetch-depth: 1
+
+      - name: Resolve version
+        id: meta
+        working-directory: wisecoco14
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v${TAG}" ;;
+          esac
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wisecoco14/dashboard -> target
+          shared-key: release-arm64
+          cache-targets: true
+
+      - name: Run checks and tests
+        working-directory: wisecoco14
+        run: make check && make test
+
+      - name: Import Developer ID certificate
+        uses: apple-actions/import-codesign-certs@v7
+        with:
+          p12-file-base64: ${{ secrets.MACOS_SIGN_P12 }}
+          p12-password: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+
+      - name: Resolve codesign identity
+        run: |
+          set -euo pipefail
+          IDENTITY="$(security find-identity -v -p codesigning \
+            | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' \
+            | head -n 1)"
+          if [ -z "$IDENTITY" ]; then
+            echo "Developer ID Application identity not found in keychain"
+            security find-identity -v -p codesigning || true
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "Using identity: $IDENTITY"
+
+      - name: Write App Store Connect API key
+        run: |
+          printf '%s' "${{ secrets.MACOS_NOTARY_KEY }}" > /tmp/notary.p8
+          chmod 600 /tmp/notary.p8
+
+      - name: Build, sign, package, notarize
+        working-directory: wisecoco14
+        env:
+          SIGN_IDENTITY: ${{ env.SIGN_IDENTITY }}
+          NOTARY_KEY: /tmp/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: make release VERSION="${VERSION}"
+
+      - name: Cleanup temporary notary key
+        if: always()
+        run: rm -f /tmp/notary.p8
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: wisecoco-bar-arm64
+          path: wisecoco14/dist/WisecocoBar-*-arm64.dmg
+          if-no-files-found: error
+
+  publish:
+    name: publish release + homebrew cask
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v${TAG}" ;;
+          esac
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure tag exists
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists"
+          else
+            git tag "$TAG" "${{ github.sha }}"
+            git push origin "$TAG"
+          fi
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          pattern: wisecoco-bar-*
+          merge-multiple: true
+
+      - name: Stage release asset
+        id: assets
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          mv "artifacts/WisecocoBar-${VERSION}-arm64.dmg" dist/
+          ls -la dist
+          echo "arm_dmg=dist/WisecocoBar-${VERSION}-arm64.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSET="dist/WisecocoBar-${VERSION}-arm64.dmg"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET" --clobber
+          else
+            gh release create "$TAG" "$ASSET" \
+              --title "WisecocoBar ${VERSION}" \
+              --generate-notes
+          fi
+
+      - name: Update suapapa/homebrew-tools cask
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARM_DMG: ${{ steps.assets.outputs.arm_dmg }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_GITHUB_TOKEN}" ]; then
+            echo "Missing secret HOMEBREW_TAP_GITHUB_TOKEN (needs write access to suapapa/homebrew-tools)" >&2
+            exit 1
+          fi
+          ./scripts/update-homebrew-cask.sh "$VERSION" "$ARM_DMG"

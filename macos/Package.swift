@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "TouchCore", targets: ["TouchCore"]),
+        .executable(name: "WisecocoBar", targets: ["WisecocoBarApp"]),
         .executable(name: "wisecoco-bard", targets: ["WisecocoBard"]),
         .executable(name: "wisecoco-ctl", targets: ["WisecocoCtl"]),
     ],
@@ -17,6 +18,15 @@ let package = Package(
         ),
         .target(
             name: "ShmShim"
+        ),
+        .executableTarget(
+            name: "WisecocoBarApp",
+            dependencies: ["TouchCore"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("Foundation"),
+            ]
         ),
         .executableTarget(
             name: "WisecocoBard",

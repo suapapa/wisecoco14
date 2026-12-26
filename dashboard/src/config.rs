@@ -439,8 +439,60 @@ struct ArtworkMeta {
     local_files: Vec<String>,
 }
 
+pub fn resolve_asset_dir(configured: &str, subdir: &str) -> PathBuf {
+    let cfg_path = PathBuf::from(configured);
+    if cfg_path.is_dir() {
+        return cfg_path;
+    }
+
+    if let Some(env_root) = std::env::var_os("WISECOCO_ASSETS_DIR") {
+        let p = PathBuf::from(env_root).join(subdir);
+        if p.is_dir() {
+            return p;
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(exe_dir) = exe.parent()
+    {
+        // Inside WisecocoBar.app/Contents/MacOS/ -> ../Resources/assets/<subdir>
+        let bundled = exe_dir.join("../Resources/assets").join(subdir);
+        if bundled.is_dir() {
+            return bundled;
+        }
+        // Dev layout: dashboard/target/{debug,release}/ -> ../../../assets/<subdir>
+        let repo_dev = exe_dir.join("../../../assets").join(subdir);
+        if repo_dev.is_dir() {
+            return repo_dev;
+        }
+        // Test binary layout: dashboard/target/debug/deps/ -> ../../../../assets/<subdir>
+        let repo_test = exe_dir.join("../../../../assets").join(subdir);
+        if repo_test.is_dir() {
+            return repo_test;
+        }
+    }
+
+    if let Some(home) = std::env::var_os("HOME") {
+        let app_support = PathBuf::from(home)
+            .join("Library/Application Support/WisecocoBar/assets")
+            .join(subdir);
+        if app_support.is_dir() {
+            return app_support;
+        }
+    }
+
+    for rel in ["assets", "../assets"] {
+        let candidate = PathBuf::from(rel).join(subdir);
+        if candidate.is_dir() {
+            return candidate;
+        }
+    }
+
+    cfg_path
+}
+
 pub fn discover_backgrounds(cfg: &BackgroundConfig) -> Vec<ArtworkEntry> {
-    let dir = Path::new(&cfg.directory);
+    let dir = resolve_asset_dir(&cfg.directory, "bg");
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
 
@@ -448,6 +500,7 @@ pub fn discover_backgrounds(cfg: &BackgroundConfig) -> Vec<ArtworkEntry> {
         .metadata
         .as_deref()
         .map(PathBuf::from)
+        .filter(|p| p.is_file())
         .unwrap_or_else(|| dir.join("artworks.yaml"));
 
     if let Ok(raw) = fs::read_to_string(&meta_path)
@@ -525,8 +578,8 @@ fn gaksi_sort_rank(stem: &str) -> u8 {
 }
 
 pub fn discover_gaksi_characters(cfg: &GaksiConfig) -> Vec<GaksiEntry> {
-    let dir = Path::new(&cfg.directory);
-    let Ok(rd) = fs::read_dir(dir) else {
+    let dir = resolve_asset_dir(&cfg.directory, "gaksi");
+    let Ok(rd) = fs::read_dir(&dir) else {
         return Vec::new();
     };
     let mut entries: Vec<(u8, GaksiEntry)> = Vec::new();
@@ -645,6 +698,22 @@ mod tests {
         assert_eq!(high.btn_bot_alpha, 255);
         assert_eq!(high.featured_top_alpha, 255);
         assert_eq!(high.featured_bot_alpha, 255);
+    }
+
+    #[test]
+    fn resolve_asset_dir_prefers_existing_configured_dir() {
+        let dir = std::env::temp_dir().join(format!("wisecoco_asset_test_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let resolved = resolve_asset_dir(&dir.to_string_lossy(), "bg");
+        assert_eq!(resolved, dir);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_asset_dir_falls_back_when_configured_missing() {
+        let missing = "/nonexistent/wisecoco14/assets/bg";
+        let resolved = resolve_asset_dir(missing, "bg");
+        assert!(resolved.is_dir(), "expected fallback bg dir to exist, got {}", resolved.display());
     }
 
     #[test]

@@ -89,7 +89,25 @@ python3 examples/python_fb_client/demo_client.py
 ./macos/.build/debug/wisecoco-ctl mode os
 ```
 
-### 4) `LaunchAgent` 자동 실행 등록 / 해제
+### 4) `WisecocoBar.app` 단일 번들 & Homebrew 패키징 (`dev.homin.wisecoco-bar`)
+
+메뉴바 슈퍼바이저 앱(`WisecocoBar`)이 `wisecoco-bard --seize`와 `wisecoco-dashboard`를 한 번들 안에서 관리하며, macOS TCC 권한도 `WisecocoBar.app` 1개만 허용하면 됩니다.
+
+```bash
+# 로컬 앱 번들 + DMG 빌드 & 서명
+make package
+make install      # /Applications/WisecocoBar.app 설치
+make run          # 실행
+
+# Developer ID 서명 + 공증 (~/Documents/apple-cert 기준)
+make signing-info
+make release
+
+# Homebrew Cask 설치 (릴리즈 배포 후)
+brew install --cask suapapa/tools/wisecoco-bar
+```
+
+### 5) `LaunchAgent` 자동 실행 등록 / 해제 (데몬 단독)
 ```bash
 ./scripts/install-agent.sh debug
 ./scripts/uninstall-agent.sh
