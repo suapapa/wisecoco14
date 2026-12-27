@@ -146,9 +146,7 @@ pub struct SettingsApp {
     pub usage_poll_input: Entity<InputState>,
     pub usage_timeout_input: Entity<InputState>,
     pub agy_cmd_input: Entity<InputState>,
-    pub agy_fallback_input: Entity<InputState>,
     pub grok_cmd_input: Entity<InputState>,
-    pub grok_fallback_input: Entity<InputState>,
 
     // Persistent controls: Macros
     pub tab_label_input: Entity<InputState>,
@@ -245,16 +243,8 @@ impl SettingsApp {
         let agy_cmd_input = cx.new(|cx| {
             InputState::new(window, cx).default_value(format_command_line(&config.usage.antigravity.command))
         });
-        let agy_fallback_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(format_command_line(&config.usage.antigravity.fallback_command))
-        });
         let grok_cmd_input = cx.new(|cx| {
             InputState::new(window, cx).default_value(format_command_line(&config.usage.grokbuild.command))
-        });
-        let grok_fallback_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .default_value(format_command_line(&config.usage.grokbuild.fallback_command))
         });
 
         let tab_label_input = cx.new(|cx| InputState::new(window, cx).placeholder("탭 이름"));
@@ -307,9 +297,7 @@ impl SettingsApp {
             usage_poll_input,
             usage_timeout_input,
             agy_cmd_input,
-            agy_fallback_input,
             grok_cmd_input,
-            grok_fallback_input,
             tab_label_input,
             tab_id_input,
             tab_accent_input,
@@ -469,16 +457,8 @@ impl SettingsApp {
             this.config.usage.antigravity.command = parse_command_line(&val);
             this.schedule_save(cx);
         });
-        on_change!(self.agy_fallback_input, |this, val, cx| {
-            this.config.usage.antigravity.fallback_command = parse_command_line(&val);
-            this.schedule_save(cx);
-        });
         on_change!(self.grok_cmd_input, |this, val, cx| {
             this.config.usage.grokbuild.command = parse_command_line(&val);
-            this.schedule_save(cx);
-        });
-        on_change!(self.grok_fallback_input, |this, val, cx| {
-            this.config.usage.grokbuild.fallback_command = parse_command_line(&val);
             this.schedule_save(cx);
         });
 
@@ -694,20 +674,8 @@ impl SettingsApp {
             cx,
         );
         set_input(
-            &self.agy_fallback_input,
-            &format_command_line(&cfg.usage.antigravity.fallback_command),
-            window,
-            cx,
-        );
-        set_input(
             &self.grok_cmd_input,
             &format_command_line(&cfg.usage.grokbuild.command),
-            window,
-            cx,
-        );
-        set_input(
-            &self.grok_fallback_input,
-            &format_command_line(&cfg.usage.grokbuild.fallback_command),
             window,
             cx,
         );
@@ -1202,12 +1170,14 @@ fn run_command_preview(args: &[String], timeout_sec: u64) -> Result<String, Stri
     let Some((prog, rest)) = args.split_first() else {
         return Err("명령어가 비어 있습니다.".to_string());
     };
-    let mut child = Command::new(prog)
+    let bin = wisecoco_config::resolve_command_binary(prog);
+    let mut child = Command::new(&bin)
         .args(rest)
+        .env("PATH", wisecoco_config::augmented_path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("실행 실패 ({prog}): {e}"))?;
+        .map_err(|e| format!("실행 실패 ({bin}): {e}"))?;
 
     let deadline = Instant::now() + Duration::from_secs(timeout_sec);
     loop {

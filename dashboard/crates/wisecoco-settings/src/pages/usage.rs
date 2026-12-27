@@ -34,23 +34,21 @@ pub fn render(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> impl IntoElem
                 )),
         )
         .child(render_provider_card(
-            "Antigravity (agy usage)",
+            "Antigravity (agy usage --json)",
             "agy-enabled",
             "agy-test-btn",
             app.config.usage.antigravity.enabled,
             &app.agy_cmd_input,
-            &app.agy_fallback_input,
             &app.agy_test,
             UsageTarget::Antigravity,
             cx,
         ))
         .child(render_provider_card(
-            "GrokBuild (grok usage)",
+            "GrokBuild (grok usage --json)",
             "grok-enabled",
             "grok-test-btn",
             app.config.usage.grokbuild.enabled,
             &app.grok_cmd_input,
-            &app.grok_fallback_input,
             &app.grok_test,
             UsageTarget::GrokBuild,
             cx,
@@ -64,7 +62,6 @@ fn render_provider_card(
     test_btn_id: &'static str,
     enabled: bool,
     cmd_input: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
-    fallback_input: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
     test_state: &UsageTestState,
     target: UsageTarget,
     cx: &mut Context<SettingsApp>,
@@ -167,23 +164,9 @@ fn render_provider_card(
                         .text_xs()
                         .font_medium()
                         .text_color(theme.foreground)
-                        .child("기본 명령어 (--json 권장)"),
+                        .child("명령어 (--json)"),
                 )
                 .child(Input::new(cmd_input)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1p5()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_medium()
-                        .text_color(theme.foreground)
-                        .child("폴백 명령어"),
-                )
-                .child(Input::new(fallback_input)),
         )
         .child(
             div()

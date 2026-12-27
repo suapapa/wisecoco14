@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -121,7 +122,7 @@ impl Default for BackgroundConfig {
         Self {
             directory: "assets/bg".to_string(),
             metadata: Some("assets/bg/artworks.yaml".to_string()),
-            current: "wang-ximeng-thousand-li-03.jpg".to_string(),
+            current: "angyeon-mongyudowondo.jpg".to_string(),
         }
     }
 }
@@ -376,8 +377,6 @@ pub struct UsageCommandConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
     pub command: Vec<String>,
-    #[serde(default)]
-    pub fallback_command: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -397,37 +396,93 @@ impl Default for UsageConfig {
             timeout_sec: default_usage_timeout(),
             antigravity: UsageCommandConfig {
                 enabled: true,
-                command: vec![
-                    "/Users/suapapa/.local/bin/agy".to_string(),
-                    "usage".to_string(),
-                    "--json".to_string(),
-                ],
-                fallback_command: vec![
-                    "/Users/suapapa/.local/bin/agy".to_string(),
-                    "usage".to_string(),
-                ],
+                command: vec!["agy".to_string(), "usage".to_string(), "--json".to_string()],
             },
             grokbuild: UsageCommandConfig {
                 enabled: true,
-                command: vec![
-                    "/Applications/cmux.app/Contents/Resources/bin/grok".to_string(),
-                    "usage".to_string(),
-                    "--json".to_string(),
-                ],
-                fallback_command: vec![
-                    "/Applications/cmux.app/Contents/Resources/bin/grok".to_string(),
-                    "usage".to_string(),
-                ],
+                command: vec!["grok".to_string(), "usage".to_string(), "--json".to_string()],
             },
         }
     }
+}
+
+fn merge_path_entries<I: IntoIterator<Item = String>>(entries: I) -> String {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in entries {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let s = trimmed.to_string();
+        if seen.insert(s.clone()) {
+            out.push(s);
+        }
+    }
+    out.join(":")
+}
+
+/// Returns the process `PATH` enriched with common user and Homebrew tool directories so
+/// GUI/LaunchAgent runs can invoke CLI commands such as `agy` and `grok` without absolute paths.
+pub fn augmented_path() -> &'static str {
+    static PATH_CACHE: OnceLock<String> = OnceLock::new();
+    PATH_CACHE.get_or_init(|| {
+        let mut entries: Vec<String> = std::env::var("PATH")
+            .unwrap_or_default()
+            .split(':')
+            .map(ToOwned::to_owned)
+            .collect();
+
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            entries.push(home.join(".local/bin").to_string_lossy().into_owned());
+            entries.push(home.join(".grok/bin").to_string_lossy().into_owned());
+        }
+        for dir in [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/Applications/cmux.app/Contents/Resources/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            entries.push(dir.to_string());
+        }
+
+        merge_path_entries(entries)
+    })
+}
+
+/// Resolves a CLI command against `augmented_path()`, falling back to basename lookup when an
+/// absolute path does not exist on the current machine.
+pub fn resolve_command_binary(bin: &str) -> String {
+    let p = Path::new(bin);
+    if p.is_file() {
+        return bin.to_string();
+    }
+    let name = if bin.contains('/') {
+        let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+            return bin.to_string();
+        };
+        name
+    } else {
+        bin
+    };
+    for dir in augmented_path().split(':') {
+        let cand = Path::new(dir).join(name);
+        if cand.is_file() {
+            return cand.to_string_lossy().into_owned();
+        }
+    }
+    name.to_string()
 }
 
 fn default_usage_poll() -> u64 {
     60
 }
 fn default_usage_timeout() -> u64 {
-    10
+    15
 }
 
 /// Splits a shell-style command line into argv tokens (respecting single/double quotes and `\`).
@@ -902,6 +957,10 @@ mod tests {
         assert!(!cfg.display.show_top_ribbon);
         assert!((cfg.display.panel_opacity - 0.53).abs() < 1e-4);
         assert!((cfg.display.button_opacity - 0.48).abs() < 1e-4);
+        assert_eq!(cfg.background.current, "angyeon-mongyudowondo.jpg");
+        assert_eq!(cfg.usage.timeout_sec, 15);
+        assert_eq!(cfg.usage.antigravity.command, vec!["agy", "usage", "--json"]);
+        assert_eq!(cfg.usage.grokbuild.command, vec!["grok", "usage", "--json"]);
         assert_eq!(cfg.weather.display_name, "경기도 광주시");
         assert_eq!(cfg.macros.grid.columns, 4);
         assert_eq!(cfg.macros.grid.rows, 5);
@@ -913,6 +972,29 @@ mod tests {
                 20,
                 "tab `{}` must have 20 buttons",
                 tab.id
+            );
+        }
+    }
+
+    #[test]
+    fn merge_path_entries_deduplicates_preserving_order() {
+        let merged = merge_path_entries([
+            "/opt/homebrew/bin".to_string(),
+            "".to_string(),
+            "/usr/bin".to_string(),
+            "/opt/homebrew/bin".to_string(),
+            " /usr/local/bin ".to_string(),
+        ]);
+        assert_eq!(merged, "/opt/homebrew/bin:/usr/bin:/usr/local/bin");
+    }
+
+    #[test]
+    fn augmented_path_contains_standard_tool_dirs() {
+        let path = augmented_path();
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
+            assert!(
+                path.split(':').any(|p| p == dir),
+                "expected `{dir}` in augmented PATH `{path}`"
             );
         }
     }

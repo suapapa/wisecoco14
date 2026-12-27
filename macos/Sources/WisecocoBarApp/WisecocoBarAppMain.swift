@@ -285,7 +285,7 @@ final class ProcessSupervisor: @unchecked Sendable {
             FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
         }
 
-        var dashEnv: [String: String] = [:]
+        var dashEnv: [String: String] = ["PATH": Self.resolveUserPATH()]
         if let assetsURL, FileManager.default.fileExists(atPath: assetsURL.path) {
             dashEnv["WISECOCO_ASSETS_DIR"] = assetsURL.path
         }
@@ -306,6 +306,57 @@ final class ProcessSupervisor: @unchecked Sendable {
             logURL: logDir.appendingPathComponent("dashboard.log"),
             onStateChange: onStateChange
         )
+    }
+
+    private static func resolveUserPATH() -> String {
+        let basePath = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        var entries: [String] = basePath.split(separator: ":").map(String.init)
+
+        let shell = ProcessInfo.processInfo.environment["SHELL"]
+            .flatMap { path in
+                FileManager.default.isExecutableFile(atPath: path) ? path : nil
+            } ?? "/bin/zsh"
+        let proc = Process()
+        let outPipe = Pipe()
+        proc.executableURL = URL(fileURLWithPath: shell)
+        proc.arguments = ["-lc", "printf %s \"$PATH\""]
+        proc.standardOutput = outPipe
+        proc.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in done.signal() }
+        if (try? proc.run()) != nil {
+            if done.wait(timeout: .now() + 2.0) == .timedOut {
+                proc.terminate()
+            } else if proc.terminationStatus == 0 {
+                let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                if let shellPath = String(data: data, encoding: .utf8), !shellPath.isEmpty {
+                    entries = shellPath.split(separator: ":").map(String.init) + entries
+                }
+            }
+        }
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        entries.append(contentsOf: [
+            "\(home)/.local/bin",
+            "\(home)/.grok/bin",
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/Applications/cmux.app/Contents/Resources/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ])
+
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in entries where !entry.isEmpty {
+            if seen.insert(entry).inserted {
+                result.append(entry)
+            }
+        }
+        return result.joined(separator: ":")
     }
 
     var mode: OperatingMode {

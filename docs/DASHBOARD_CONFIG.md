@@ -137,23 +137,14 @@ weather:
 
 좌측 두 번째 열의 `ANTIGRAVITY` / `GROKBUILD` 사용량 카드는 별도 비공식 API나 크롤링 없이 로컬에 설치된 공식 CLI 명령 **`agy usage`** 와 **`grok usage`** 의 출력을 직접 파싱해 표시합니다.
 
-- 두 CLI 모두 **`--json` 플래그를 공식 지원**하므로, 기본 파서는 `--json` 구조화 출력을 우선 파싱하고, `--json` 미지원 버전/오류 시 일반 텍스트 출력을 폴백 파싱하도록 설계합니다.
-- 백그라운드(`LaunchAgent`) 실행 시 `PATH`가 제한될 수 있으므로 `dashboard.yaml`에서 절대 경로(`command`)를 지정할 수 있습니다.
+- 두 CLI 모두 **`--json` 플래그를 공식 지원**하므로 `--json` 구조화 출력만 직접 파싱합니다.
+- `WisecocoBar.app`이 로그인 셸 `PATH`를 자식 프로세스(`wisecoco-dashboard`, `wisecoco-settings`)에 전달하며, Rust 실행기에서도 `~/.local/bin`, `/opt/homebrew/bin` 등을 포함한 `PATH`를 보강해 `agy`, `grok` 명령명 그대로 호출할 수 있습니다.
 
 ---
 
-### 3.1 Antigravity (`agy usage`) 파싱
+### 3.1 Antigravity (`agy usage --json`) 파싱
 
-#### 실측 출력 (`agy usage` — 탭 구분 TSV)
-```text
-Gemini Models	Weekly Limit Remaining	84%	2026-12-28T10:56:04Z
-Gemini Models	Five Hour Limit Remaining	75%	2026-12-26T09:25:02Z
-Claude and GPT models	Weekly Limit Remaining	100%	
-Claude and GPT models	Five Hour Limit Remaining	100%	
-```
-- 4개 컬럼(`\t` 구분): `<model_group>\t<limit_label>\t<remaining_percent>\t<reset_time_utc_or_empty>`
-
-#### 실측 출력 (`agy usage --json` — 우선 파싱 대상)
+#### 실측 출력 (`agy usage --json`)
 ```json
 {
   "status": "SUCCESS",
@@ -200,16 +191,9 @@ Claude and GPT models	Five Hour Limit Remaining	100%
 
 ---
 
-### 3.2 GrokBuild (`grok usage`) 파싱
+### 3.2 GrokBuild (`grok usage --json`) 파싱
 
-#### 실측 출력 (`grok usage` — 텍스트 폴백)
-```text
-Plan: Pro
-Monthly limit: 51%
-Next reset: January 2, 00:03
-```
-
-#### 실측 출력 (`grok usage --json` — 우선 파싱 대상)
+#### 실측 출력 (`grok usage --json`)
 ```json
 {
   "status": "ok",
@@ -225,7 +209,7 @@ Next reset: January 2, 00:03
 ```
 
 #### UI 매핑 규칙
-- **의미 주의:** `grok usage`의 `Monthly limit` / `usedPercent`는 **사용량(`Used %`)** 기준입니다. (`agy usage`의 잔여량과 반대!)
+- **의미 주의:** `grok usage --json`의 `usedPercent`는 **사용량(`Used %`)** 기준입니다. (`agy usage --json`의 잔여량과 반대!)
 - 대시보드에는 혼동을 없애기 위해 **`51% used · 49% left`** 형태로 사용량과 잔여량(`100 - usedPercent`)을 함께 표기합니다.
 - **플랜 배지:** `plan` 필드 (`Pro` → `PRO`).
 - **다음 리셋:** `resetsAt` (UTC RFC3339)을 로컬 타임존(`Asia/Seoul`)으로 변환해 `01/02 00:03` 및 남은 기간(`6d 07h 남음`)으로 표시합니다.
@@ -247,12 +231,12 @@ display:
   button_opacity: 0.48            # 매크로 버튼 불투명도 (0.0 투명 ~ 1.0 불투명)
 
 background:
-  directory: "/Users/suapapa/ws_suapapa/wisecoco14/assets/bg"
-  metadata: "/Users/suapapa/ws_suapapa/wisecoco14/assets/bg/artworks.yaml"
-  current: "wang-ximeng-thousand-li-03.jpg"
+  directory: "assets/bg"
+  metadata: "assets/bg/artworks.yaml"
+  current: "angyeon-mongyudowondo.jpg"
 
 gaksi:
-  directory: "/Users/suapapa/ws_suapapa/wisecoco14/assets/gaksi"
+  directory: "assets/gaksi"
   current: "sull.gaksi"
   transparent_background: true
 
@@ -268,15 +252,13 @@ weather:
 
 usage:
   poll_interval_sec: 60
-  timeout_sec: 10
+  timeout_sec: 15
   antigravity:
     enabled: true
-    command: ["/Users/suapapa/.local/bin/agy", "usage", "--json"]
-    fallback_command: ["/Users/suapapa/.local/bin/agy", "usage"]
+    command: ["agy", "usage", "--json"]
   grokbuild:
     enabled: true
-    command: ["/Applications/cmux.app/Contents/Resources/bin/grok", "usage", "--json"]
-    fallback_command: ["/Applications/cmux.app/Contents/Resources/bin/grok", "usage"]
+    command: ["grok", "usage", "--json"]
 
 macros:
   active_tab: "common"
