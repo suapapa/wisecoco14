@@ -12,6 +12,7 @@ ZIP_PATH       := $(DIST_DIR)/$(APP_NAME)-$(VERSION)-$(ARCH).zip
 SWIFT_PKG      := macos
 DASH_MANIFEST  := dashboard/Cargo.toml
 DASH_BIN       := dashboard/target/release/wisecoco-dashboard
+SETTINGS_BIN   := dashboard/target/release/wisecoco-settings
 
 INFO_PLIST_IN  := packaging/macos/Info.plist.in
 ENTITLEMENTS   := packaging/macos/Entitlements.plist
@@ -79,14 +80,14 @@ build-swift:
 	swift build --package-path $(SWIFT_PKG) -c release
 
 build-rust:
-	cargo build --manifest-path $(DASH_MANIFEST) --release
+	cargo build --manifest-path $(DASH_MANIFEST) --workspace --release
 
 test:
 	swift test --package-path $(SWIFT_PKG)
-	cargo test --manifest-path $(DASH_MANIFEST)
+	cargo test --manifest-path $(DASH_MANIFEST) --workspace
 
 check:
-	cargo clippy --manifest-path $(DASH_MANIFEST) --all-targets -- -D warnings
+	cargo clippy --manifest-path $(DASH_MANIFEST) --workspace --all-targets -- -D warnings
 	swift test --package-path $(SWIFT_PKG)
 
 icon:
@@ -101,10 +102,12 @@ bundle: build
 	cp "$$SWIFT_BIN_DIR/wisecoco-bard" "$(APP_BUNDLE)/Contents/MacOS/wisecoco-bard"; \
 	cp "$$SWIFT_BIN_DIR/wisecoco-ctl" "$(APP_BUNDLE)/Contents/MacOS/wisecoco-ctl"; \
 	cp "$(DASH_BIN)" "$(APP_BUNDLE)/Contents/MacOS/wisecoco-dashboard"; \
+	cp "$(SETTINGS_BIN)" "$(APP_BUNDLE)/Contents/MacOS/wisecoco-settings"; \
 	chmod +x "$(APP_BUNDLE)/Contents/MacOS/$(BIN_NAME)" \
 	         "$(APP_BUNDLE)/Contents/MacOS/wisecoco-bard" \
 	         "$(APP_BUNDLE)/Contents/MacOS/wisecoco-ctl" \
-	         "$(APP_BUNDLE)/Contents/MacOS/wisecoco-dashboard"; \
+	         "$(APP_BUNDLE)/Contents/MacOS/wisecoco-dashboard" \
+	         "$(APP_BUNDLE)/Contents/MacOS/wisecoco-settings"; \
 	cp "$(APP_ICON)" "$(APP_BUNDLE)/Contents/Resources/AppIcon.icns"; \
 	cp "dashboard/dashboard.default.yaml" "$(APP_BUNDLE)/Contents/Resources/dashboard.default.yaml"; \
 	ditto "assets/bg" "$(APP_BUNDLE)/Contents/Resources/assets/bg"; \
@@ -121,13 +124,13 @@ sign: bundle
 	@$(RESOLVE_SIGN_IDENTITY); \
 	echo "Signing $(APP_BUNDLE) with identity: $$ID"; \
 	if [ "$$ID" = "-" ]; then \
-		for pair in "wisecoco-bard:$(BUNDLE_ID).daemon" "wisecoco-ctl:$(BUNDLE_ID).ctl" "wisecoco-dashboard:$(BUNDLE_ID).dashboard"; do \
+		for pair in "wisecoco-bard:$(BUNDLE_ID).daemon" "wisecoco-ctl:$(BUNDLE_ID).ctl" "wisecoco-dashboard:$(BUNDLE_ID).dashboard" "wisecoco-settings:$(BUNDLE_ID).settings"; do \
 			name="$${pair%%:*}"; id="$${pair##*:}"; \
 			codesign --force --sign - --identifier "$$id" "$(APP_BUNDLE)/Contents/MacOS/$$name"; \
 		done; \
 		codesign --force --sign - --entitlements "$(ENTITLEMENTS)" "$(APP_BUNDLE)"; \
 	else \
-		for pair in "wisecoco-bard:$(BUNDLE_ID).daemon" "wisecoco-ctl:$(BUNDLE_ID).ctl" "wisecoco-dashboard:$(BUNDLE_ID).dashboard"; do \
+		for pair in "wisecoco-bard:$(BUNDLE_ID).daemon" "wisecoco-ctl:$(BUNDLE_ID).ctl" "wisecoco-dashboard:$(BUNDLE_ID).dashboard" "wisecoco-settings:$(BUNDLE_ID).settings"; do \
 			name="$${pair%%:*}"; id="$${pair##*:}"; \
 			codesign --force --options runtime --timestamp --identifier "$$id" --sign "$$ID" "$(APP_BUNDLE)/Contents/MacOS/$$name"; \
 		done; \

@@ -875,10 +875,9 @@ fn main() -> Result<()> {
                             || new_cfg.background.directory != cfg.background.directory;
                         let gaksi_changed = new_cfg.gaksi.current != cfg.gaksi.current
                             || new_cfg.gaksi.directory != cfg.gaksi.directory;
-                        let weather_changed =
-                            new_cfg.weather.latitude != cfg.weather.latitude
-                                || new_cfg.weather.longitude != cfg.weather.longitude
-                                || new_cfg.weather.display_name != cfg.weather.display_name;
+                        let weather_changed = new_cfg.weather != cfg.weather;
+                        let usage_changed = new_cfg.usage != cfg.usage;
+                        let font_changed = new_cfg.display.font_path != cfg.display.font_path;
                         let opacity_changed =
                             (new_cfg.display.panel_opacity - cfg.display.panel_opacity).abs()
                                 > 1e-4
@@ -903,20 +902,32 @@ fn main() -> Result<()> {
                         if weather_changed {
                             weather_wake.notify();
                         }
+                        if usage_changed {
+                            usage_wake.notify();
+                        }
+                        if font_changed {
+                            match FontEngine::load(cfg.display.font_path.as_deref()) {
+                                Ok(new_fonts) => {
+                                    println!("[config] loaded font {}", new_fonts.loaded_path.display());
+                                    fonts = new_fonts;
+                                }
+                                Err(e) => eprintln!("[config] font reload failed: {e:#}"),
+                            }
+                        }
                         if bg_changed {
                             bgs = discover_backgrounds(&cfg.background);
                             bg_idx = find_bg_index(&bgs, &cfg.background.current);
                             bg = load_bg_or_fallback(bgs.get(bg_idx).map(|e| e.path.as_path()), w, h);
                             ui_layer = bg.clean_bgra.clone();
                         }
-                        if bg_changed || opacity_changed {
+                        if bg_changed || opacity_changed || font_changed {
                             last_clock_sec = u32::MAX;
                             last_sys_rev = u64::MAX;
                             last_weather_rev = u64::MAX;
                             last_agy_rev = u64::MAX;
                             last_grok_rev = u64::MAX;
-                            full_sync_remaining = 2;
                         }
+                        full_sync_remaining = 2;
                         if gaksi_changed {
                             gaksis = discover_gaksi_characters(&cfg.gaksi);
                             g_idx = find_gaksi_index(&gaksis, &cfg.gaksi.current);

@@ -1,0 +1,12 @@
+[package]
+name = "wisecoco-settings"
+version = "0.1.2"
+edition = "2024"
+description = "Native GPUI settings editor for WisecocoBar (dashboard.yaml)"
+
+[dependencies]
+anyhow = "1"
+gpui-kit = { version = "1", default-features = false, features = ["gpui-pre", "component", "assets"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+smallvec = "1"
+wisecoco-config = { path = "../wisecoco-config" }

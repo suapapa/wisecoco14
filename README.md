@@ -85,12 +85,13 @@ brew upgrade --cask suapapa/tools/wisecoco-bar
 | **OS 확장 모니터 모드 (Tier 1)** | 일반 macOS 확장 모니터 + 멀티터치 제스처 모드로 전환 |
 | **대시보드 재시작 (`Cmd+R`)** | 대시보드 프로세스만 빠르게 재시작 |
 | **전체 재시작 (데몬 + 대시보드)** | 권한 변경이나 모니터 재연결 후 전체 재시작 |
-| **설정 열기 (`Cmd+,`)** | `~/.config/wisecoco14/dashboard.yaml` 열기 (없으면 기본 파일 자동 생성) |
+| **설정 열기... (`Cmd+,`)** | GPUI 기반 설정 창(`wisecoco-settings`) 열기 — 변경 즉시 저장 및 대시보드 반영 |
+| **설정 파일 직접 열기 (YAML)** | `~/.config/wisecoco14/dashboard.yaml` 직접 편집 (없으면 기본 파일 자동 생성) |
 | **로그 폴더 열기** | `~/Library/Logs/WisecocoBar/` 로그 확인 |
 
-### 대시보드 커스터마이징 (`dashboard.yaml`)
+### 대시보드 커스터마이징 (설정 UI / `dashboard.yaml`)
 
-메뉴바의 **설정 열기 (`Cmd+,`)**로 `~/.config/wisecoco14/dashboard.yaml`을 열어 아래 항목을 자유롭게 바꿀 수 있습니다. 파일을 저장하면 **1초 내에 화면에 자동 반영(핫리로드)**됩니다.
+메뉴바의 **설정 열기... (`Cmd+,`)**를 누르면 GPUI 기반 네이티브 설정 창(`wisecoco-settings`)이 열립니다. 변경 사항은 `~/.config/wisecoco14/dashboard.yaml`에 자동 저장되며 **1초 내에 대시보드 화면에 반영(핫리로드)**됩니다. 기존처럼 YAML을 직접 편집하려면 **설정 파일 직접 열기 (YAML)**를 선택하세요.
 
 - **배경 명화 교체** (`background.current`)
 - **Gaksi 캐릭터 교체** (`gaksi.current`)

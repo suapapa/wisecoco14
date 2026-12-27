@@ -13,8 +13,9 @@ Wisecoco 14" (`3840×1100`) 전용 대시보드의 YAML 설정 구조, **날씨 
 
 - 기본 경로: `~/.config/wisecoco14/dashboard.yaml`
 - 실행 시 별도 경로 지정: `--config /path/to/dashboard.yaml`
+- 메뉴바의 **설정 열기... (`Cmd+,`)**를 선택하면 GPUI 기반 설정 UI(`wisecoco-settings`)가 열리며, 수정 사항은 `dashboard.yaml`에 원자적으로 자동 저장됩니다. YAML 파일을 직접 편집하려면 **설정 파일 직접 열기 (YAML)**를 사용하세요.
 - 대시보드에서 활성 매크로 탭을 터치로 변경하면 해당 상태가 `dashboard.yaml`에 자동 반영됩니다.
-- 배경(`background.current`), 각시 캐릭터(`gaksi.current`), 패널/버튼 투명도(`display.panel_opacity`, `display.button_opacity`)는 `dashboard.yaml`에서 직접 수정하며(별도 화면 스위처 버튼 없음), 파일 저장 후 **1초 내 자동 반영(핫리로드)** 됩니다.
+- 배경(`background.current`), 각시 캐릭터(`gaksi.current`), 패널/버튼 투명도(`display.panel_opacity`, `display.button_opacity`), 날씨 지역, AI 사용량 명령어, 매크로 버튼은 설정 UI 또는 `dashboard.yaml`에서 수정할 수 있으며, 저장 후 **1초 내 자동 반영(핫리로드)** 됩니다.
 
 ---
 

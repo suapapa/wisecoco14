@@ -254,11 +254,15 @@ final class ProcessSupervisor: @unchecked Sendable {
     let daemon: ManagedChild
     let dashboard: ManagedChild
     let ctlURL: URL
+    let settingsURL: URL
+    let dashboardEnv: [String: String]
     let logDir: URL
     let defaultConfigURL: URL?
 
     private let stateLock = NSLock()
     private var currentMode: OperatingMode = .dashboard
+    private var settingsProcess: Process?
+    private var settingsLogHandle: FileHandle?
     private let workQueue = DispatchQueue(label: "dev.homin.wisecoco-bar.supervisor")
     private let onStateChange: @Sendable () -> Void
 
@@ -271,6 +275,7 @@ final class ProcessSupervisor: @unchecked Sendable {
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
         let bardURL = exeDir.appendingPathComponent("wisecoco-bard")
         let dashboardURL = exeDir.appendingPathComponent("wisecoco-dashboard")
+        self.settingsURL = exeDir.appendingPathComponent("wisecoco-settings")
         self.ctlURL = exeDir.appendingPathComponent("wisecoco-ctl")
 
         let resourcesURL = Bundle.main.resourceURL
@@ -284,6 +289,7 @@ final class ProcessSupervisor: @unchecked Sendable {
         if let assetsURL, FileManager.default.fileExists(atPath: assetsURL.path) {
             dashEnv["WISECOCO_ASSETS_DIR"] = assetsURL.path
         }
+        self.dashboardEnv = dashEnv
 
         self.daemon = ManagedChild(
             name: "wisecoco-bard",
@@ -367,7 +373,107 @@ final class ProcessSupervisor: @unchecked Sendable {
         }
     }
 
+    func ensureConfigFileExists() -> URL {
+        let fm = FileManager.default
+        let cfgURL = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/wisecoco14/dashboard.yaml")
+        if !fm.fileExists(atPath: cfgURL.path) {
+            try? fm.createDirectory(
+                at: cfgURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if let defURL = defaultConfigURL {
+                try? fm.copyItem(at: defURL, to: cfgURL)
+            }
+        }
+        return cfgURL
+    }
+
+    @MainActor
+    func openSettingsUI() {
+        let cfgURL = ensureConfigFileExists()
+        stateLock.lock()
+        if let proc = settingsProcess, proc.isRunning {
+            let pid = proc.processIdentifier
+            stateLock.unlock()
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            return
+        }
+        stateLock.unlock()
+
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: settingsURL.path) else {
+            NSLog("[WisecocoBar] Missing wisecoco-settings at %@; opening YAML", settingsURL.path)
+            NSWorkspace.shared.open(cfgURL)
+            return
+        }
+
+        let logURL = logDir.appendingPathComponent("settings.log")
+        try? fm.createDirectory(
+            at: logURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        if !fm.fileExists(atPath: logURL.path) {
+            fm.createFile(atPath: logURL.path, contents: nil)
+        }
+        let handle = try? FileHandle(forWritingTo: logURL)
+        _ = try? handle?.seekToEnd()
+        if let banner = "\n--- [WisecocoBar] launching wisecoco-settings at \(ISO8601DateFormatter().string(from: Date())) ---\n"
+            .data(using: .utf8)
+        {
+            try? handle?.write(contentsOf: banner)
+        }
+
+        let proc = Process()
+        proc.executableURL = settingsURL
+        proc.arguments = ["--config", cfgURL.path]
+        var env = ProcessInfo.processInfo.environment
+        for (k, v) in dashboardEnv {
+            env[k] = v
+        }
+        proc.environment = env
+        if let handle {
+            proc.standardOutput = handle
+            proc.standardError = handle
+        }
+        proc.terminationHandler = { [weak self] finished in
+            guard let self else { return }
+            self.stateLock.lock()
+            let matches = self.settingsProcess === finished
+            let logToClose = matches ? self.settingsLogHandle : nil
+            if matches {
+                self.settingsProcess = nil
+                self.settingsLogHandle = nil
+            }
+            self.stateLock.unlock()
+            try? logToClose?.close()
+        }
+
+        do {
+            try proc.run()
+            stateLock.lock()
+            self.settingsProcess = proc
+            self.settingsLogHandle = handle
+            stateLock.unlock()
+        } catch {
+            NSLog("[WisecocoBar] Failed to launch wisecoco-settings: %@", error.localizedDescription)
+            try? handle?.close()
+            NSWorkspace.shared.open(cfgURL)
+        }
+    }
+
     func stopAllSync() {
+        stateLock.lock()
+        let sProc = settingsProcess
+        let sLog = settingsLogHandle
+        settingsProcess = nil
+        settingsLogHandle = nil
+        stateLock.unlock()
+        if let sProc, sProc.isRunning {
+            sProc.terminate()
+        }
+        try? sLog?.close()
+
         dashboard.stop(timeout: 2.0)
         daemon.stop(timeout: 2.0)
     }
@@ -498,12 +604,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
 
         let openCfg = NSMenuItem(
-            title: "설정 열기 (dashboard.yaml)",
-            action: #selector(openConfig),
+            title: "설정 열기...",
+            action: #selector(openSettingsUI),
             keyEquivalent: ","
         )
         openCfg.target = self
         menu.addItem(openCfg)
+
+        let openYaml = NSMenuItem(
+            title: "설정 파일 직접 열기 (YAML)",
+            action: #selector(openConfigYaml),
+            keyEquivalent: ""
+        )
+        openYaml.target = self
+        menu.addItem(openYaml)
 
         let openLogs = NSMenuItem(
             title: "로그 폴더 열기",
@@ -606,19 +720,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
-    @objc private func openConfig() {
-        let fm = FileManager.default
-        let cfgURL = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/wisecoco14/dashboard.yaml")
-        if !fm.fileExists(atPath: cfgURL.path) {
-            try? fm.createDirectory(
-                at: cfgURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            if let defURL = supervisor?.defaultConfigURL {
-                try? fm.copyItem(at: defURL, to: cfgURL)
-            }
-        }
+    @objc private func openSettingsUI() {
+        supervisor?.openSettingsUI()
+    }
+
+    @objc private func openConfigYaml() {
+        guard let cfgURL = supervisor?.ensureConfigFileExists() else { return }
         NSWorkspace.shared.open(cfgURL)
     }
 

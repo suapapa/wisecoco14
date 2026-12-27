@@ -54,10 +54,13 @@ wisecoco14/
 │   │   ├── WisecocoBard/                 # Daemon (IOHIDManager, CGEvent, Metal FB, PointerGuard, IPC)
 │   │   └── WisecocoCtl/                  # Hardware probe & daemon control CLI
 │   └── Tests/TouchCoreTests/             # Unit tests (including 858B real device descriptor)
-├── dashboard/                            # Native Rust Tier 2 dashboard crate (wisecoco-dashboard)
+├── dashboard/                            # Cargo workspace: dashboard + shared config + GPUI settings
 │   ├── Cargo.toml                        # Crate version (source of truth for Makefile VERSION)
 │   ├── README.md                         # Dashboard architecture & CLI flags
 │   ├── dashboard.default.yaml            # Bundled default config (relative asset paths)
+│   ├── crates/
+│   │   ├── wisecoco-config/              # Shared YAML schema, KeyAction, assets & geocoding
+│   │   └── wisecoco-settings/            # Native GPUI settings editor (gpui-kit)
 │   └── src/                              # config, layout, text, renderer, gaksi, sysinfo, weather, usage, ipc, keyboard
 ├── packaging/macos/                      # Info.plist.in, Entitlements.plist, app-icon.{svg,png}, AppIcon.icns
 ├── scripts/
@@ -84,7 +87,7 @@ wisecoco14/
 ## Coding Standards & Guardrails
 
 - **Swift (`macos/`)**: Swift 6 strict concurrency enabled. Keep `swift test --package-path macos` passing with zero concurrency errors. Keep `NSApplication` / `NSStatusItem` / `NSPanel` operations on `@MainActor`, and `PointerGuard` event tap on its dedicated `.userInteractive` thread.
-- **Rust (`dashboard/`)**: Keep `cargo clippy --manifest-path dashboard/Cargo.toml --all-targets -- -D warnings` and `cargo test --manifest-path dashboard/Cargo.toml` clean. Return `anyhow::Result` in fallible paths; avoid `.unwrap()` / `.expect()` in production runtime code.
+- **Rust (`dashboard/`)**: Keep `cargo clippy --manifest-path dashboard/Cargo.toml --workspace --all-targets -- -D warnings` and `cargo test --manifest-path dashboard/Cargo.toml --workspace` clean. Return `anyhow::Result` in fallible paths; avoid `.unwrap()` / `.expect()` in production runtime code.
 - **Asset Portability**: Bundled paths in `dashboard/dashboard.default.yaml` must stay relative (`assets/bg`, `assets/gaksi`) so `config::resolve_asset_dir` resolves them inside `WisecocoBar.app/Contents/Resources/assets/`, `$WISECOCO_ASSETS_DIR`, and repo checkouts alike.
 - **Secret Hygiene**: Never echo or commit credentials from `~/Documents/apple-cert/` or `.env` files. Never commit `dist/` build artifacts.
 
