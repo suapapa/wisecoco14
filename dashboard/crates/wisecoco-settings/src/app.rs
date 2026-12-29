@@ -21,6 +21,7 @@ use wisecoco_config::{
     search_open_meteo_locations,
 };
 
+use crate::login_item::{self, LoginItemState};
 use crate::pages;
 use crate::thumbnails::{decode_grid_thumb, decode_preview_banner};
 use crate::{CloseWindow, ReloadConfig, SaveNow};
@@ -118,6 +119,12 @@ pub struct SettingsApp {
     pub grok_test: UsageTestState,
     _agy_test_task: Option<Task<()>>,
     _grok_test_task: Option<Task<()>>,
+
+    // Login item state
+    pub login_item_state: LoginItemState,
+    pub login_item_busy: bool,
+    pub login_item_error: Option<String>,
+    _login_item_task: Option<Task<()>>,
 
     // Macro editor selection
     pub selected_tab_idx: usize,
@@ -279,6 +286,10 @@ impl SettingsApp {
             grok_test: UsageTestState::Idle,
             _agy_test_task: None,
             _grok_test_task: None,
+            login_item_state: LoginItemState::Loading,
+            login_item_busy: false,
+            login_item_error: None,
+            _login_item_task: None,
             selected_tab_idx,
             selected_btn_idx,
             panel_opacity_slider,
@@ -312,6 +323,7 @@ impl SettingsApp {
         app.sync_macro_inputs(window, cx);
         app.reload_backgrounds(cx);
         app.reload_gaksis(cx);
+        app.refresh_login_item_status(cx);
         app
     }
 
@@ -584,6 +596,7 @@ impl SettingsApp {
                 self.sync_all_inputs(window, cx);
                 self.reload_backgrounds(cx);
                 self.reload_gaksis(cx);
+                self.refresh_login_item_status(cx);
             }
             Err(e) => {
                 self.save_status = SaveStatus::Error(format!("다시 읽기 실패: {e}"));
@@ -892,6 +905,59 @@ impl SettingsApp {
         let _ = Command::new("/usr/bin/open")
             .arg(&self.config_path)
             .spawn();
+    }
+
+    pub fn refresh_login_item_status(&mut self, cx: &mut Context<Self>) {
+        let executor = cx.background_executor().clone();
+        self._login_item_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = executor.spawn(async move { login_item::query_status() }).await;
+            let _ = this.update(cx, |this, cx| {
+                match outcome {
+                    Ok(state) => {
+                        this.login_item_state = state;
+                        this.login_item_error = None;
+                    }
+                    Err(err) => {
+                        this.login_item_state = LoginItemState::Unavailable;
+                        this.login_item_error = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn set_login_item_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.login_item_busy {
+            return;
+        }
+        self.login_item_busy = true;
+        self.login_item_error = None;
+        cx.notify();
+
+        let executor = cx.background_executor().clone();
+        self._login_item_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = executor
+                .spawn(async move { login_item::set_enabled(enabled) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.login_item_busy = false;
+                match outcome {
+                    Ok(state) => {
+                        this.login_item_state = state;
+                        this.login_item_error = None;
+                    }
+                    Err(err) => {
+                        this.login_item_error = Some(err);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn open_login_items_settings(&self) {
+        login_item::open_login_items_settings();
     }
 
     fn confirm_restore_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -26,6 +26,7 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("Foundation"),
+                .linkedFramework("ServiceManagement"),
             ]
         ),
         .executableTarget(

@@ -8,6 +8,9 @@ import TouchCore
 struct WisecocoBarEntry {
     @MainActor
     static func main() {
+        if let exitCode = LoginItemManager.handleCLI(arguments: Array(CommandLine.arguments.dropFirst())) {
+            exit(exitCode)
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let delegate = AppDelegate()
@@ -482,6 +485,9 @@ final class ProcessSupervisor: @unchecked Sendable {
         for (k, v) in dashboardEnv {
             env[k] = v
         }
+        if LoginItemManager.isSupported, let exePath = Bundle.main.executableURL?.path {
+            env["WISECOCO_APP_EXECUTABLE"] = exePath
+        }
         proc.environment = env
         if let handle {
             proc.standardOutput = handle
@@ -553,12 +559,13 @@ final class ProcessSupervisor: @unchecked Sendable {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lock: SingleInstanceLock?
     private var statusItem: NSStatusItem?
     private var statusHeaderItem: NSMenuItem?
     private var dashboardModeItem: NSMenuItem?
     private var osModeItem: NSMenuItem?
+    private var launchAtLoginItem: NSMenuItem?
     private var supervisor: ProcessSupervisor?
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
@@ -609,6 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
+        menu.delegate = self
         let header = NSMenuItem(title: "WisecocoBar · 시작 중...", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
@@ -699,6 +707,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
+        let loginItem = NSMenuItem(
+            title: "로그인 시 자동 실행",
+            action: #selector(toggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        loginItem.target = self
+        menu.addItem(loginItem)
+        self.launchAtLoginItem = loginItem
+
+        menu.addItem(.separator())
+
         let quitItem = NSMenuItem(
             title: "종료",
             action: #selector(quitApp),
@@ -731,6 +750,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusHeaderItem?.title = "WisecocoBar v\(version) · \(stateText)"
         dashboardModeItem?.state = (mode == .dashboard) ? .on : .off
         osModeItem?.state = (mode == .osExtended) ? .on : .off
+
+        if let loginItem = launchAtLoginItem {
+            switch LoginItemManager.currentState() {
+            case .enabled:
+                loginItem.title = "로그인 시 자동 실행"
+                loginItem.state = .on
+                loginItem.isEnabled = true
+                loginItem.toolTip = nil
+            case .notRegistered:
+                loginItem.title = "로그인 시 자동 실행"
+                loginItem.state = .off
+                loginItem.isEnabled = true
+                loginItem.toolTip = nil
+            case .requiresApproval:
+                loginItem.title = "로그인 시 자동 실행 (승인 필요)"
+                loginItem.state = .mixed
+                loginItem.isEnabled = true
+                loginItem.toolTip = "시스템 설정 > 일반 > 로그인 항목에서 WisecocoBar를 허용해 주세요."
+            case .unavailable:
+                loginItem.title = "로그인 시 자동 실행"
+                loginItem.state = .off
+                loginItem.isEnabled = false
+                loginItem.toolTip = "WisecocoBar.app 번들로 실행할 때만 사용할 수 있습니다."
+            }
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        refreshMenuState()
     }
 
     private func installSignalHandlers() {
@@ -799,6 +847,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
         ) {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        let current = LoginItemManager.currentState()
+        switch current {
+        case .unavailable:
+            return
+        case .requiresApproval:
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "로그인 항목 승인 필요"
+            alert.informativeText = "macOS 시스템 설정 > 일반 > 로그인 항목에서 WisecocoBar를 허용해야 부팅 시 자동 실행됩니다."
+            alert.addButton(withTitle: "로그인 항목 열기")
+            alert.addButton(withTitle: "자동 실행 해제")
+            alert.addButton(withTitle: "취소")
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                LoginItemManager.openSystemSettings()
+            } else if response == .alertSecondButtonReturn {
+                _ = try? LoginItemManager.setEnabled(false)
+            }
+        case .enabled:
+            do {
+                _ = try LoginItemManager.setEnabled(false)
+            } catch {
+                NSLog("[WisecocoBar] Failed to disable launch at login: %@", error.localizedDescription)
+                showLoginItemErrorAlert(error)
+            }
+        case .notRegistered:
+            do {
+                let next = try LoginItemManager.setEnabled(true)
+                if next == .requiresApproval {
+                    NSApp.activate()
+                    let alert = NSAlert()
+                    alert.alertStyle = .informational
+                    alert.messageText = "로그인 항목 승인 필요"
+                    alert.informativeText = "macOS 시스템 설정 > 일반 > 로그인 항목에서 WisecocoBar를 허용해야 부팅 시 자동 실행됩니다."
+                    alert.addButton(withTitle: "로그인 항목 열기")
+                    alert.addButton(withTitle: "닫기")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        LoginItemManager.openSystemSettings()
+                    }
+                }
+            } catch {
+                NSLog("[WisecocoBar] Failed to enable launch at login: %@", error.localizedDescription)
+                showLoginItemErrorAlert(error)
+            }
+        }
+        refreshMenuState()
+    }
+
+    private func showLoginItemErrorAlert(_ error: Error) {
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "로그인 시 자동 실행 설정 실패"
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "로그인 항목 열기")
+        alert.addButton(withTitle: "확인")
+        if alert.runModal() == .alertFirstButtonReturn {
+            LoginItemManager.openSystemSettings()
         }
     }
 

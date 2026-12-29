@@ -2,13 +2,14 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, StyledExt};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt};
 use gpui_kit::{
     Context, InteractiveElement, IntoElement, ObjectFit, ParentElement, StatefulInteractiveElement,
     Styled, StyledImage, div, img, prelude::FluentBuilder, px,
 };
 
 use crate::app::SettingsApp;
+use crate::login_item::LoginItemState;
 use crate::pages::{page_header, section_card, setting_row};
 
 pub fn render(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> impl IntoElement {
@@ -50,6 +51,21 @@ pub fn render(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> impl IntoElem
         .cloned()
         .collect();
 
+    let login_state = app.login_item_state;
+    let login_desc = match login_state {
+        LoginItemState::Loading => "로그인 항목 상태를 확인하는 중...",
+        LoginItemState::Enabled => "Mac 부팅 및 로그인 시 WisecocoBar를 자동으로 실행합니다.",
+        LoginItemState::NotRegistered => "Mac 부팅 및 로그인 시 WisecocoBar를 자동으로 실행합니다.",
+        LoginItemState::RequiresApproval => {
+            "시스템 설정 > 일반 > 로그인 항목에서 WisecocoBar를 허용해 주세요."
+        }
+        LoginItemState::Unavailable => {
+            "WisecocoBar.app 번들로 실행할 때만 사용할 수 있습니다."
+        }
+    };
+    let show_login_action =
+        login_state == LoginItemState::RequiresApproval || app.login_item_error.is_some();
+
     div()
         .flex()
         .flex_col()
@@ -60,6 +76,64 @@ pub fn render(app: &SettingsApp, cx: &mut Context<SettingsApp>) -> impl IntoElem
             "패널 투명도, 폰트, 3840×1100 명화 배경을 설정합니다.",
             cx,
         ))
+        .child(
+            section_card("앱 실행", cx)
+                .child(setting_row(
+                    "로그인 시 자동 실행",
+                    login_desc,
+                    Switch::new("launch-at-login")
+                        .checked(matches!(login_state, LoginItemState::Enabled))
+                        .disabled(
+                            app.login_item_busy
+                                || matches!(
+                                    login_state,
+                                    LoginItemState::Loading | LoginItemState::Unavailable
+                                ),
+                        )
+                        .on_change(cx.listener(|this, checked, _, cx| {
+                            this.set_login_item_enabled(*checked, cx);
+                        })),
+                    cx,
+                ))
+                .when(show_login_action, |d| {
+                    let helper_text = app
+                        .login_item_error
+                        .clone()
+                        .unwrap_or_else(|| {
+                            "시스템 설정 > 일반 > 로그인 항목에서 승인이 필요합니다.".to_string()
+                        });
+                    let is_err = app.login_item_error.is_some();
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(muted_bg.opacity(0.45))
+                            .border_1()
+                            .border_color(border_col)
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(if is_err { cx.theme().danger } else { muted_fg })
+                                    .child(helper_text),
+                            )
+                            .child(
+                                Button::new("open-login-items")
+                                    .outline()
+                                    .small()
+                                    .icon(IconName::ExternalLink)
+                                    .label("로그인 항목 열기")
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        this.open_login_items_settings();
+                                    })),
+                            ),
+                    )
+                }),
+        )
         .child(
             section_card("글래스 투명도 & 폰트", cx)
                 .child(setting_row(

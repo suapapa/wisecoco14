@@ -1,4 +1,5 @@
 mod app;
+mod login_item;
 mod pages;
 mod thumbnails;
 

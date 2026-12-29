@@ -88,6 +88,7 @@ brew upgrade --cask suapapa/tools/wisecoco-bar
 | **설정 열기... (`Cmd+,`)** | GPUI 기반 설정 창(`wisecoco-settings`) 열기 — 변경 즉시 저장 및 대시보드 반영 |
 | **설정 파일 직접 열기 (YAML)** | `~/.config/wisecoco14/dashboard.yaml` 직접 편집 (없으면 기본 파일 자동 생성) |
 | **로그 폴더 열기** | `~/Library/Logs/WisecocoBar/` 로그 확인 |
+| **로그인 시 자동 실행** | Mac 부팅 및 로그인 시 WisecocoBar 자동 실행 (`SMAppService` · 시스템 설정 > 로그인 항목 연동) |
 
 ### 대시보드 커스터마이징 (설정 UI / `dashboard.yaml`)
 
