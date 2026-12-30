@@ -8179,7 +8179,7 @@ dependencies = [
 
 [[package]]
 name = "wisecoco-config"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -8189,7 +8189,7 @@ dependencies = [
 
 [[package]]
 name = "wisecoco-dashboard"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -8209,7 +8209,7 @@ dependencies = [
 
 [[package]]
 name = "wisecoco-settings"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "gpui-kit",
