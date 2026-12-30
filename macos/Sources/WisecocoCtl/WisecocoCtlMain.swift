@@ -169,6 +169,7 @@ struct WisecocoCtl {
             print("mode:         \(s.mode.rawValue)")
             print("device:       \(s.deviceVIDPID ?? "none") \(s.deviceProduct.map { "(\($0))" } ?? "")")
             print("display:      \(s.displayID.map(String.init) ?? "none") \(s.displayBounds ?? "")")
+            print("surface:      \(s.surfaceActive ? "active" : "hidden")")
             print("reports:      \(s.reportCount) (frames: \(s.frameCount))")
             print("storm:        \(s.stormMode ? "QUARANTINED" : "normal") (dropped: \(s.stormDropped))")
             if let err = s.lastError { print("lastError:    \(err)") }

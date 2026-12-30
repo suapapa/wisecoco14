@@ -75,13 +75,15 @@ final class DaemonController: @unchecked Sendable {
     private var reconfigRegistered = false
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var pendingWorkItems: [DispatchWorkItem] = []
+    private var displaySettleWorkItem: DispatchWorkItem?
+    private var displayFollowUpWorkItem: DispatchWorkItem?
 
-    private static let displayReconfigCallback: CGDisplayReconfigurationCallBack = { _, flags, userInfo in
+    private static let displayReconfigCallback: CGDisplayReconfigurationCallBack = { display, flags, userInfo in
         guard let userInfo else { return }
         if flags.contains(.beginConfigurationFlag) { return }
         let controller = Unmanaged<DaemonController>.fromOpaque(userInfo).takeUnretainedValue()
         DispatchQueue.main.async {
-            controller.handleDisplayChange(reason: "cg_reconfig")
+            controller.handleDisplayReconfig(displayID: display, flags: flags)
         }
     }
 
@@ -164,6 +166,7 @@ final class DaemonController: @unchecked Sendable {
             } else {
                 self.status.deviceVIDPID = nil
                 self.status.deviceProduct = nil
+                self.refreshDisplay()
             }
             print("[wisecoco-bard] state=\(state.rawValue) dev=\(self.status.deviceVIDPID ?? "none") display=\(self.status.displayBounds ?? "none")\(err.map { " err=\($0)" } ?? "")")
             fflush(stdout)
@@ -246,6 +249,10 @@ final class DaemonController: @unchecked Sendable {
     }
 
     private func unregisterLifecycleObservers() {
+        displaySettleWorkItem?.cancel()
+        displaySettleWorkItem = nil
+        displayFollowUpWorkItem?.cancel()
+        displayFollowUpWorkItem = nil
         for item in pendingWorkItems {
             item.cancel()
         }
@@ -281,6 +288,7 @@ final class DaemonController: @unchecked Sendable {
         isSystemAsleep = true
         gestureEngine.reset()
         pointerGuard.setSuspended(true)
+        status.surfaceActive = computeSurfaceActive()
         print("[wisecoco-bard] system/screen sleep (\(reason)); suspending PointerGuard and frame presents")
         fflush(stdout)
     }
@@ -310,6 +318,7 @@ final class DaemonController: @unchecked Sendable {
         if locked {
             gestureEngine.reset()
             pointerGuard.setSuspended(true)
+            status.surfaceActive = computeSurfaceActive()
             print("[wisecoco-bard] screen locked; suspending PointerGuard and frame presents")
             fflush(stdout)
         } else {
@@ -325,17 +334,50 @@ final class DaemonController: @unchecked Sendable {
         }
     }
 
+    private func handleDisplayReconfig(displayID: CGDirectDisplayID, flags: CGDisplayChangeSummaryFlags) {
+        if (flags.contains(.removeFlag) || flags.contains(.disabledFlag)),
+           displayID == currentDisplay?.id {
+            print("[wisecoco-bard] target display \(displayID) removed/disabled; hiding ExclusiveMetalSurface immediately")
+            fflush(stdout)
+            MainActor.assumeIsolated {
+                exclusiveSurface?.hide()
+            }
+            pointerGuard.setSuspended(true)
+            currentDisplay = nil
+            status.displayID = nil
+            status.displayBounds = nil
+            status.surfaceActive = false
+        }
+        handleDisplayChange(reason: "cg_reconfig")
+    }
+
     private func handleDisplayChange(reason: String) {
         if isRearrangingDisplay { return }
         let prev = currentDisplay
-        let idChanged = (prev?.id != DisplayMatcher.match(profile: profile)?.id)
-        refreshDisplay(forceReposition: true, ensureIsolated: idChanged)
+        refreshDisplay(forceReposition: true, ensureIsolated: false)
         if prev != currentDisplay {
             print("[wisecoco-bard] display changed (\(reason)): \(prev?.boundsDescription ?? "none") -> \(currentDisplay?.boundsDescription ?? "none")")
             fflush(stdout)
         }
-        scheduleDelayed(0.4) { [weak self] in
-            self?.refreshDisplay(forceReposition: false)
+
+        // Coalesce bursty multi-monitor dock attach/detach callbacks before isolating layout.
+        displaySettleWorkItem?.cancel()
+        displayFollowUpWorkItem?.cancel()
+
+        let settle = DispatchWorkItem { [weak self] in
+            self?.displaySettleWorkItem = nil
+            self?.refreshDisplay(forceReposition: true, ensureIsolated: true)
+        }
+        displaySettleWorkItem = settle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: settle)
+
+        if currentDisplay != nil {
+            let followUp = DispatchWorkItem { [weak self] in
+                self?.displayFollowUpWorkItem = nil
+                self?.refreshDisplay(forceReposition: false, ensureIsolated: false)
+            }
+            displayFollowUpWorkItem = followUp
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: followUp)
         }
     }
 
@@ -357,7 +399,21 @@ final class DaemonController: @unchecked Sendable {
         }
     }
 
+    private func computeSurfaceActive() -> Bool {
+        guard status.mode == .exclusiveFB,
+              let display = currentDisplay,
+              !isScreenLocked,
+              !isSystemAsleep,
+              !display.isAsleep else {
+            return false
+        }
+        return MainActor.assumeIsolated {
+            exclusiveSurface?.isVisible ?? false
+        }
+    }
+
     private func refreshDisplay(forceReposition: Bool = false, ensureIsolated: Bool = false) {
+        let prevBounds = currentDisplay?.bounds
         var matched = DisplayMatcher.match(profile: profile)
         if status.mode == .exclusiveFB, ensureIsolated, let d = matched, !isScreenLocked && !isSystemAsleep && !d.isAsleep {
             matched = isolateDisplayIfNeeded(d)
@@ -367,21 +423,31 @@ final class DaemonController: @unchecked Sendable {
         status.displayBounds = currentDisplay?.boundsDescription
         if status.mode == .exclusiveFB {
             if let display = currentDisplay {
-                let canGuard = !isScreenLocked && !isSystemAsleep && !display.isAsleep
+                let canPresent = !isScreenLocked && !isSystemAsleep && !display.isAsleep
                 MainActor.assumeIsolated {
-                    exclusiveSurface?.repositionIfNeeded(on: display, force: forceReposition)
+                    if canPresent {
+                        exclusiveSurface?.showOrReposition(on: display, force: forceReposition)
+                    } else {
+                        exclusiveSurface?.repositionIfNeeded(on: display, force: forceReposition)
+                    }
                 }
-                if !pointerGuard.isRunning && canGuard {
+                if !pointerGuard.isRunning && canPresent {
                     pointerGuard.setSuspended(false)
                     pointerGuard.start(blocking: display.bounds)
-                } else {
+                } else if prevBounds != display.bounds || forceReposition {
                     pointerGuard.updateBounds(display.bounds)
-                    pointerGuard.setSuspended(!canGuard)
+                    pointerGuard.setSuspended(!canPresent)
+                } else {
+                    pointerGuard.setSuspended(!canPresent)
                 }
             } else {
+                MainActor.assumeIsolated {
+                    exclusiveSurface?.hide()
+                }
                 pointerGuard.setSuspended(true)
             }
         }
+        status.surfaceActive = computeSurfaceActive()
     }
 
     private func applyModeSideEffects() {
@@ -400,6 +466,7 @@ final class DaemonController: @unchecked Sendable {
             }
             restoreDisplayIfNeeded()
         }
+        status.surfaceActive = computeSurfaceActive()
     }
 
     private func handleTouchFrame(_ rawFrame: TouchFrame) {
@@ -491,13 +558,21 @@ final class DaemonController: @unchecked Sendable {
                   let ptr = framebufferHub.bufferPointer(index: bufferIdx) else {
                 return .error("invalid framebuffer slot or not acquired")
             }
-            if status.mode == .exclusiveFB && !isScreenLocked && !isSystemAsleep {
-                MainActor.assumeIsolated {
-                    exclusiveSurface?.present(from: ptr, spec: spec, dirtyRects: rects)
+            var presented = false
+            if status.mode == .exclusiveFB,
+               let display = currentDisplay,
+               !isScreenLocked,
+               !isSystemAsleep,
+               !display.isAsleep {
+                presented = MainActor.assumeIsolated {
+                    guard let surface = exclusiveSurface, surface.isVisible else { return false }
+                    surface.present(from: ptr, spec: spec, dirtyRects: rects)
+                    return surface.isVisible
                 }
             }
+            status.surfaceActive = presented
             let seq = framebufferHub.nextFrameSequence()
-            return .fbReleased(bufferIdx: bufferIdx, frameSeq: seq)
+            return .fbReleased(bufferIdx: bufferIdx, frameSeq: seq, surfaceActive: presented)
         default:
             return .error("unsupported command")
         }

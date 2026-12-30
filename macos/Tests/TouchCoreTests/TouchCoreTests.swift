@@ -259,7 +259,8 @@ private func makeIstaricReport(
         displayID: 3,
         displayBounds: "(1470,0 3840x1100)",
         reportCount: 201,
-        frameCount: 201
+        frameCount: 201,
+        surfaceActive: true
     )
     var buf = try IPCFraming.encode(.status(status))
     buf.append(contentsOf: try IPCFraming.encode(.setMode(.exclusiveFB)))
@@ -270,6 +271,11 @@ private func makeIstaricReport(
     #expect(m2 == .setMode(.exclusiveFB))
     #expect(buf.isEmpty)
 
+    // Legacy DaemonStatus JSON without surfaceActive defaults to false
+    let legacyStatusJSON = Data(#"{"state":"active","mode":"exclusive_fb","reportCount":1,"frameCount":2,"stormMode":false,"stormDropped":0}"#.utf8)
+    let legacyStatus = try JSONDecoder().decode(DaemonStatus.self, from: legacyStatusJSON)
+    #expect(legacyStatus.surfaceActive == false)
+
     let encoded = try JSONEncoder().encode(DeviceProfile.wisecocoIstaricDefault)
     let decoded = try JSONDecoder().decode(DeviceProfile.self, from: encoded)
     #expect(decoded == .wisecocoIstaricDefault)
@@ -279,10 +285,15 @@ private func makeIstaricReport(
     var fbBuf = try IPCFraming.encode(.fbAcquire(width: 1920, height: 550, format: "BGRA8888"))
     fbBuf.append(contentsOf: try IPCFraming.encode(.fbAcquired(spec)))
     fbBuf.append(contentsOf: try IPCFraming.encode(.fbCommit(bufferIdx: 1, rects: [DirtyRect(x: 0, y: 0, width: 100, height: 50)])))
-    fbBuf.append(contentsOf: try IPCFraming.encode(.fbReleased(bufferIdx: 1, frameSeq: 7)))
+    fbBuf.append(contentsOf: try IPCFraming.encode(.fbReleased(bufferIdx: 1, frameSeq: 7, surfaceActive: false)))
 
     #expect(try IPCFraming.decode(from: &fbBuf) == .fbAcquire(width: 1920, height: 550, format: "BGRA8888"))
     #expect(try IPCFraming.decode(from: &fbBuf) == .fbAcquired(spec))
     #expect(try IPCFraming.decode(from: &fbBuf) == .fbCommit(bufferIdx: 1, rects: [DirtyRect(x: 0, y: 0, width: 100, height: 50)]))
-    #expect(try IPCFraming.decode(from: &fbBuf) == .fbReleased(bufferIdx: 1, frameSeq: 7))
+    #expect(try IPCFraming.decode(from: &fbBuf) == .fbReleased(bufferIdx: 1, frameSeq: 7, surfaceActive: false))
+
+    // Legacy fb_released JSON without surface_active defaults to true
+    let legacyReleasedJSON = Data(#"{"type":"fb_released","buffer_idx":0,"frame_seq":3}"#.utf8)
+    let legacyReleased = try JSONDecoder().decode(IPCMessage.self, from: legacyReleasedJSON)
+    #expect(legacyReleased == .fbReleased(bufferIdx: 0, frameSeq: 3, surfaceActive: true))
 }

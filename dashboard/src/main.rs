@@ -43,6 +43,7 @@ const FLASH_DURATION: Duration = Duration::from_millis(220);
 const RIPPLE_DURATION: Duration = Duration::from_millis(420);
 
 static STOP: AtomicBool = AtomicBool::new(false);
+static DISPLAY_ACTIVE: AtomicBool = AtomicBool::new(true);
 
 extern "C" fn handle_stop_signal(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
@@ -347,10 +348,12 @@ fn spawn_telemetry_thread(shared: Arc<Mutex<SharedState>>) {
             // Short pause after priming so first tick reports a real CPU delta.
             thread::sleep(Duration::from_millis(250));
             while !STOP.load(Ordering::Relaxed) {
-                let snap = collector.sample();
-                if let Ok(mut st) = shared.lock() {
-                    st.sys = snap;
-                    st.sys_rev = st.sys_rev.wrapping_add(1);
+                if DISPLAY_ACTIVE.load(Ordering::Relaxed) {
+                    let snap = collector.sample();
+                    if let Ok(mut st) = shared.lock() {
+                        st.sys = snap;
+                        st.sys_rev = st.sys_rev.wrapping_add(1);
+                    }
                 }
                 thread::sleep(Duration::from_secs(1));
             }
@@ -366,28 +369,47 @@ fn spawn_weather_thread(
     thread::Builder::new()
         .name("wisecoco-weather".to_string())
         .spawn(move || {
+            let mut last_fetched: Option<Instant> = None;
+            let mut forced_wake = true;
             while !STOP.load(Ordering::Relaxed) {
+                if !DISPLAY_ACTIVE.load(Ordering::Relaxed) {
+                    if wake.wait_timeout(Duration::from_secs(5)) {
+                        forced_wake = true;
+                    }
+                    continue;
+                }
                 let wcfg = match cfg_rx.lock() {
                     Ok(c) => c.clone(),
                     Err(_) => break,
                 };
-                match fetch_weather(&wcfg) {
-                    Ok(snap) => {
-                        if let Ok(mut st) = shared.lock() {
-                            st.weather = snap;
-                            st.weather_rev = st.weather_rev.wrapping_add(1);
+                let interval = Duration::from_secs(wcfg.poll_interval_sec.max(30));
+                let due = forced_wake || last_fetched.is_none_or(|t| t.elapsed() >= interval);
+                if due {
+                    forced_wake = false;
+                    match fetch_weather(&wcfg) {
+                        Ok(snap) => {
+                            if let Ok(mut st) = shared.lock() {
+                                st.weather = snap;
+                                st.weather_rev = st.weather_rev.wrapping_add(1);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("[weather] fetch error: {e:#}");
+                            if let Ok(mut st) = shared.lock() {
+                                st.weather.stale = true;
+                                st.weather_rev = st.weather_rev.wrapping_add(1);
+                            }
                         }
                     }
-                    Err(e) => {
-                        eprintln!("[weather] fetch error: {e:#}");
-                        if let Ok(mut st) = shared.lock() {
-                            st.weather.stale = true;
-                            st.weather_rev = st.weather_rev.wrapping_add(1);
-                        }
-                    }
+                    last_fetched = Some(Instant::now());
                 }
-                let wait = Duration::from_secs(wcfg.poll_interval_sec.max(30));
-                wake.wait_timeout(wait);
+                let wait = last_fetched
+                    .map(|t| interval.saturating_sub(t.elapsed()))
+                    .unwrap_or(interval)
+                    .max(Duration::from_secs(1));
+                if wake.wait_timeout(wait) {
+                    forced_wake = true;
+                }
             }
         })
         .expect("failed to spawn weather thread");
@@ -401,45 +423,64 @@ fn spawn_usage_thread(
     thread::Builder::new()
         .name("wisecoco-usage".to_string())
         .spawn(move || {
+            let mut last_fetched: Option<Instant> = None;
+            let mut forced_wake = true;
             while !STOP.load(Ordering::Relaxed) {
+                if !DISPLAY_ACTIVE.load(Ordering::Relaxed) {
+                    if wake.wait_timeout(Duration::from_secs(5)) {
+                        forced_wake = true;
+                    }
+                    continue;
+                }
                 let ucfg = match cfg_rx.lock() {
                     Ok(c) => c.clone(),
                     Err(_) => break,
                 };
-                let agy_res = fetch_antigravity(&ucfg.antigravity, ucfg.timeout_sec);
-                let grok_res = fetch_grokbuild(&ucfg.grokbuild, ucfg.timeout_sec);
-                if let Ok(mut st) = shared.lock() {
-                    match agy_res {
-                        Ok(u) => {
-                            st.agy = u;
-                            st.agy_rev = st.agy_rev.wrapping_add(1);
-                        }
-                        Err(e) => {
-                            eprintln!("[usage] agy error: {e:#}");
-                            if st.agy.groups.is_empty() {
-                                st.agy.error = Some("agy 조회 실패".to_string());
+                let interval = Duration::from_secs(ucfg.poll_interval_sec.max(15));
+                let due = forced_wake || last_fetched.is_none_or(|t| t.elapsed() >= interval);
+                if due {
+                    forced_wake = false;
+                    let agy_res = fetch_antigravity(&ucfg.antigravity, ucfg.timeout_sec);
+                    let grok_res = fetch_grokbuild(&ucfg.grokbuild, ucfg.timeout_sec);
+                    if let Ok(mut st) = shared.lock() {
+                        match agy_res {
+                            Ok(u) => {
+                                st.agy = u;
+                                st.agy_rev = st.agy_rev.wrapping_add(1);
                             }
-                            st.agy.stale = true;
-                            st.agy_rev = st.agy_rev.wrapping_add(1);
+                            Err(e) => {
+                                eprintln!("[usage] agy error: {e:#}");
+                                if st.agy.groups.is_empty() {
+                                    st.agy.error = Some("agy 조회 실패".to_string());
+                                }
+                                st.agy.stale = true;
+                                st.agy_rev = st.agy_rev.wrapping_add(1);
+                            }
+                        }
+                        match grok_res {
+                            Ok(u) => {
+                                st.grok = u;
+                                st.grok_rev = st.grok_rev.wrapping_add(1);
+                            }
+                            Err(e) => {
+                                eprintln!("[usage] grok error: {e:#}");
+                                if st.grok.resets_at_local == "-" {
+                                    st.grok.error = Some("grok 조회 실패".to_string());
+                                }
+                                st.grok.stale = true;
+                                st.grok_rev = st.grok_rev.wrapping_add(1);
+                            }
                         }
                     }
-                    match grok_res {
-                        Ok(u) => {
-                            st.grok = u;
-                            st.grok_rev = st.grok_rev.wrapping_add(1);
-                        }
-                        Err(e) => {
-                            eprintln!("[usage] grok error: {e:#}");
-                            if st.grok.resets_at_local == "-" {
-                                st.grok.error = Some("grok 조회 실패".to_string());
-                            }
-                            st.grok.stale = true;
-                            st.grok_rev = st.grok_rev.wrapping_add(1);
-                        }
-                    }
+                    last_fetched = Some(Instant::now());
                 }
-                let wait = Duration::from_secs(ucfg.poll_interval_sec.max(15));
-                wake.wait_timeout(wait);
+                let wait = last_fetched
+                    .map(|t| interval.saturating_sub(t.elapsed()))
+                    .unwrap_or(interval)
+                    .max(Duration::from_secs(1));
+                if wake.wait_timeout(wait) {
+                    forced_wake = true;
+                }
             }
         })
         .expect("failed to spawn usage thread");
@@ -844,6 +885,14 @@ fn main() -> Result<()> {
         let mut ripples: Vec<Ripple> = Vec::new();
         let mut prev_ripple_rects: Vec<Rect> = Vec::new();
         let mut last_tick = Instant::now();
+        let mut standby = match fb.query_status() {
+            Ok(st) => !(st.mode == "exclusive_fb" && st.surface_active),
+            Err(_) => false,
+        };
+        DISPLAY_ACTIVE.store(!standby, Ordering::Relaxed);
+        if standby {
+            println!("[display] Wisecoco display unavailable; waiting in low-power standby");
+        }
 
         println!(
             "Running wisecoco-dashboard on {w}x{h} (target {} fps, config={})",
@@ -855,6 +904,43 @@ fn main() -> Result<()> {
         let now = Instant::now();
         if cli.duration_sec > 0.0 && now.duration_since(start).as_secs_f64() >= cli.duration_sec {
             break;
+        }
+        if standby {
+            if let Err(e) = touch.poll_frames() {
+                eprintln!("[ipc] touch read error ({e}); reconnecting...");
+                sleep_interruptible(Duration::from_millis(500));
+                break;
+            }
+            sleep_interruptible(Duration::from_millis(500));
+            if STOP.load(Ordering::Relaxed)
+                || (cli.duration_sec > 0.0 && start.elapsed().as_secs_f64() >= cli.duration_sec)
+            {
+                break;
+            }
+            match fb.query_status() {
+                Ok(st) if st.mode == "exclusive_fb" && st.surface_active => {
+                    println!("[display] Wisecoco display connected; resuming 60fps rendering");
+                    standby = false;
+                    DISPLAY_ACTIVE.store(true, Ordering::Relaxed);
+                    active_touches.clear();
+                    pressed_btn = None;
+                    flash_btn = None;
+                    ripples.clear();
+                    prev_ripple_rects.clear();
+                    last_tick = Instant::now();
+                    last_clock_sec = u32::MAX;
+                    full_sync_remaining = 2;
+                    weather_wake.notify();
+                    usage_wake.notify();
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("[ipc] status poll error ({e}); reconnecting...");
+                    sleep_interruptible(Duration::from_millis(500));
+                    break;
+                }
+            }
+            continue;
         }
         let dt = now.duration_since(last_tick).as_secs_f64().clamp(0.001, 0.1);
         last_tick = now;
@@ -1205,10 +1291,26 @@ fn main() -> Result<()> {
             commit_rects.push(r.to_dirty_rect());
         }
 
-        if let Err(e) = fb.commit(commit_rects) {
-            eprintln!("[ipc] fb commit error ({e}); reconnecting...");
-            sleep_interruptible(Duration::from_millis(500));
-            break;
+        match fb.commit(commit_rects) {
+            Ok(reply) => {
+                if !reply.surface_active {
+                    println!("[display] Wisecoco display unavailable; entering low-power standby");
+                    standby = true;
+                    DISPLAY_ACTIVE.store(false, Ordering::Relaxed);
+                    active_touches.clear();
+                    pressed_btn = None;
+                    flash_btn = None;
+                    ripples.clear();
+                    prev_ripple_rects.clear();
+                    continue;
+                }
+            }
+            Err(e) => {
+                DISPLAY_ACTIVE.store(false, Ordering::Relaxed);
+                eprintln!("[ipc] fb commit error ({e}); reconnecting...");
+                sleep_interruptible(Duration::from_millis(500));
+                break;
+            }
         }
 
         let spent = now.elapsed();
@@ -1216,6 +1318,7 @@ fn main() -> Result<()> {
             thread::sleep(frame_interval - spent);
         }
     }
+    DISPLAY_ACTIVE.store(false, Ordering::Relaxed);
     }
 
     Ok(())

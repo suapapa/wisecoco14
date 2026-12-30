@@ -12,6 +12,12 @@ public struct DaemonStatus: Sendable, Codable, Equatable {
     public var stormMode: Bool
     public var stormDropped: Int
     public var lastError: String?
+    public var surfaceActive: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case state, mode, deviceVIDPID, deviceProduct, displayID, displayBounds
+        case reportCount, frameCount, stormMode, stormDropped, lastError, surfaceActive
+    }
 
     public init(
         state: DaemonState,
@@ -24,7 +30,8 @@ public struct DaemonStatus: Sendable, Codable, Equatable {
         frameCount: UInt64 = 0,
         stormMode: Bool = false,
         stormDropped: Int = 0,
-        lastError: String? = nil
+        lastError: String? = nil,
+        surfaceActive: Bool = false
     ) {
         self.state = state
         self.mode = mode
@@ -37,6 +44,23 @@ public struct DaemonStatus: Sendable, Codable, Equatable {
         self.stormMode = stormMode
         self.stormDropped = stormDropped
         self.lastError = lastError
+        self.surfaceActive = surfaceActive
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.state = try c.decode(DaemonState.self, forKey: .state)
+        self.mode = try c.decode(DaemonMode.self, forKey: .mode)
+        self.deviceVIDPID = try c.decodeIfPresent(String.self, forKey: .deviceVIDPID)
+        self.deviceProduct = try c.decodeIfPresent(String.self, forKey: .deviceProduct)
+        self.displayID = try c.decodeIfPresent(UInt32.self, forKey: .displayID)
+        self.displayBounds = try c.decodeIfPresent(String.self, forKey: .displayBounds)
+        self.reportCount = try c.decode(UInt64.self, forKey: .reportCount)
+        self.frameCount = try c.decode(UInt64.self, forKey: .frameCount)
+        self.stormMode = try c.decode(Bool.self, forKey: .stormMode)
+        self.stormDropped = try c.decode(Int.self, forKey: .stormDropped)
+        self.lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+        self.surfaceActive = try c.decodeIfPresent(Bool.self, forKey: .surfaceActive) ?? false
     }
 }
 
@@ -70,7 +94,7 @@ public enum IPCMessage: Sendable, Codable, Equatable {
     case fbAcquire(width: Int, height: Int, format: String)
     case fbAcquired(FramebufferSpec)
     case fbCommit(bufferIdx: Int, rects: [DirtyRect])
-    case fbReleased(bufferIdx: Int, frameSeq: UInt64)
+    case fbReleased(bufferIdx: Int, frameSeq: UInt64, surfaceActive: Bool = true)
     case status(DaemonStatus)
     case touchFrame(TouchFrame)
     case ack(String)
@@ -82,6 +106,7 @@ public enum IPCMessage: Sendable, Codable, Equatable {
         case bufferIdx = "buffer_idx"
         case rects
         case frameSeq = "frame_seq"
+        case surfaceActive = "surface_active"
     }
 
     private enum Kind: String, Codable {
@@ -123,7 +148,8 @@ public enum IPCMessage: Sendable, Codable, Equatable {
         case .fbReleased:
             self = .fbReleased(
                 bufferIdx: try c.decode(Int.self, forKey: .bufferIdx),
-                frameSeq: try c.decode(UInt64.self, forKey: .frameSeq)
+                frameSeq: try c.decode(UInt64.self, forKey: .frameSeq),
+                surfaceActive: try c.decodeIfPresent(Bool.self, forKey: .surfaceActive) ?? true
             )
         case .status: self = .status(try c.decode(DaemonStatus.self, forKey: .status))
         case .touchFrame: self = .touchFrame(try c.decode(TouchFrame.self, forKey: .frame))
@@ -157,10 +183,11 @@ public enum IPCMessage: Sendable, Codable, Equatable {
             try c.encode(Kind.fbCommit, forKey: .type)
             try c.encode(bufferIdx, forKey: .bufferIdx)
             try c.encode(rects, forKey: .rects)
-        case .fbReleased(let bufferIdx, let frameSeq):
+        case .fbReleased(let bufferIdx, let frameSeq, let surfaceActive):
             try c.encode(Kind.fbReleased, forKey: .type)
             try c.encode(bufferIdx, forKey: .bufferIdx)
             try c.encode(frameSeq, forKey: .frameSeq)
+            try c.encode(surfaceActive, forKey: .surfaceActive)
         case .status(let s):
             try c.encode(Kind.status, forKey: .type)
             try c.encode(s, forKey: .status)

@@ -19,18 +19,22 @@ public struct MatchedDisplay: Sendable, Equatable {
 }
 
 public enum DisplayMatcher {
-    /// Finds the target external display matching the profile, falling back to a lone external display.
+    /// Finds the target external display matching the profile's EDID or Wisecoco bar aspect ratio.
     public static func match(profile: DeviceProfile) -> MatchedDisplay? {
         let displays = listDisplays()
         guard !displays.isEmpty else { return nil }
 
-        // 1. Exact vendor + model + serial match
+        // 1. Exact vendor + model + serial match (external only)
         if let pv = profile.displayVendor, let pm = profile.displayModel {
             if let ps = profile.displaySerial,
-               let exact = displays.first(where: { $0.vendor == pv && $0.model == pm && $0.serial == ps }) {
+               let exact = displays.first(where: {
+                   CGDisplayIsBuiltin($0.id) == 0 && $0.vendor == pv && $0.model == pm && $0.serial == ps
+               }) {
                 return exact
             }
-            if let vm = displays.first(where: { $0.vendor == pv && $0.model == pm }) {
+            if let vm = displays.first(where: {
+                CGDisplayIsBuiltin($0.id) == 0 && $0.vendor == pv && $0.model == pm
+            }) {
                 return vm
             }
         }
@@ -42,9 +46,9 @@ public enum DisplayMatcher {
             return bar
         }
 
-        // 3. Fallback: lone external display
-        let externals = displays.filter { CGDisplayIsBuiltin($0.id) == 0 }
-        return externals.count == 1 ? externals.first : nil
+        // Do not fall back to an arbitrary lone external monitor; unplugging one monitor
+        // on a dual-monitor dock or attaching a regular external display would otherwise hijack it.
+        return nil
     }
 
     public static func listDisplays() -> [MatchedDisplay] {

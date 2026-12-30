@@ -49,10 +49,38 @@ pub struct TouchFrame {
     pub contacts: Vec<TouchContact>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonStatus {
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default, rename = "displayID")]
+    pub display_id: Option<u32>,
+    #[serde(default)]
+    pub display_bounds: Option<String>,
+    #[serde(default)]
+    pub surface_active: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommitReply {
+    pub frame_seq: u64,
+    pub surface_active: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum IpcMessage {
     GetStatus,
+    Status {
+        status: DaemonStatus,
+    },
     SetMode {
         mode: String,
     },
@@ -72,6 +100,8 @@ pub enum IpcMessage {
     FbReleased {
         buffer_idx: usize,
         frame_seq: u64,
+        #[serde(default = "default_true")]
+        surface_active: bool,
     },
     TouchFrame {
         frame: TouchFrame,
@@ -293,7 +323,17 @@ impl FramebufferClient {
         self.buffers[self.next_idx].as_mut_slice()
     }
 
-    pub fn commit(&mut self, rects: Vec<DirtyRect>) -> io::Result<u64> {
+    pub fn query_status(&mut self) -> io::Result<DaemonStatus> {
+        send_msg(&mut self.ctrl, &IpcMessage::GetStatus)?;
+        match recv_msg(&mut self.ctrl)? {
+            IpcMessage::Status { status } => Ok(status),
+            other => Err(io::Error::other(format!(
+                "unexpected get_status reply: {other:?}"
+            ))),
+        }
+    }
+
+    pub fn commit(&mut self, rects: Vec<DirtyRect>) -> io::Result<CommitReply> {
         let idx = self.next_idx;
         send_msg(
             &mut self.ctrl,
@@ -302,8 +342,15 @@ impl FramebufferClient {
                 rects,
             },
         )?;
-        let seq = match recv_msg(&mut self.ctrl)? {
-            IpcMessage::FbReleased { frame_seq, .. } => frame_seq,
+        let reply = match recv_msg(&mut self.ctrl)? {
+            IpcMessage::FbReleased {
+                frame_seq,
+                surface_active,
+                ..
+            } => CommitReply {
+                frame_seq,
+                surface_active,
+            },
             other => {
                 return Err(io::Error::other(format!(
                     "unexpected fb_commit reply: {other:?}"
@@ -311,7 +358,7 @@ impl FramebufferClient {
             }
         };
         self.next_idx = (idx + 1) % self.buffers.len();
-        Ok(seq)
+        Ok(reply)
     }
 }
 
@@ -343,6 +390,44 @@ mod tests {
             IpcMessage::TouchFrame { frame } => {
                 assert_eq!(frame.contacts.len(), 1);
                 assert!(!frame.contacts[0].is_ended());
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fb_released_surface_active_and_defaults() {
+        let raw_inactive =
+            r#"{"type":"fb_released","buffer_idx":1,"frame_seq":42,"surface_active":false}"#;
+        match serde_json::from_str::<IpcMessage>(raw_inactive).unwrap() {
+            IpcMessage::FbReleased {
+                buffer_idx,
+                frame_seq,
+                surface_active,
+            } => {
+                assert_eq!(buffer_idx, 1);
+                assert_eq!(frame_seq, 42);
+                assert!(!surface_active);
+            }
+            other => panic!("unexpected variant: {other:?}"),
+        }
+
+        let raw_legacy = r#"{"type":"fb_released","buffer_idx":0,"frame_seq":7}"#;
+        match serde_json::from_str::<IpcMessage>(raw_legacy).unwrap() {
+            IpcMessage::FbReleased { surface_active, .. } => assert!(surface_active),
+            other => panic!("unexpected variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn status_deserializes_swift_camel_case() {
+        let raw = r#"{"type":"status","status":{"state":"active","mode":"exclusive_fb","displayID":3,"displayBounds":"(1470,0 3840x1100)","surfaceActive":true}}"#;
+        match serde_json::from_str::<IpcMessage>(raw).unwrap() {
+            IpcMessage::Status { status } => {
+                assert_eq!(status.state, "active");
+                assert_eq!(status.mode, "exclusive_fb");
+                assert_eq!(status.display_id, Some(3));
+                assert!(status.surface_active);
             }
             other => panic!("unexpected variant: {other:?}"),
         }

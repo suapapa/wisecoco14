@@ -264,6 +264,7 @@ final class ProcessSupervisor: @unchecked Sendable {
 
     private let stateLock = NSLock()
     private var currentMode: OperatingMode = .dashboard
+    private var cachedDaemonStatus: DaemonStatus?
     private var settingsProcess: Process?
     private var settingsLogHandle: FileHandle?
     private let workQueue = DispatchQueue(label: "dev.homin.wisecoco-bar.supervisor")
@@ -368,6 +369,87 @@ final class ProcessSupervisor: @unchecked Sendable {
         return currentMode
     }
 
+    var daemonStatus: DaemonStatus? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return cachedDaemonStatus
+    }
+
+    func refreshDaemonStatusAsync() {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.refreshDaemonStatusSync()
+        }
+    }
+
+    private func refreshDaemonStatusSync() {
+        let next: DaemonStatus? = daemon.isRunning ? Self.queryDaemonStatus() : nil
+        stateLock.lock()
+        cachedDaemonStatus = next
+        stateLock.unlock()
+        onStateChange()
+    }
+
+    private static func queryDaemonStatus(
+        socketPath: String = IPCFraming.defaultSocketPath,
+        timeoutMs: Int32 = 200
+    ) -> DaemonStatus? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var tv = timeval(
+            tv_sec: Int(timeoutMs / 1000),
+            tv_usec: Int32((timeoutMs % 1000) * 1000)
+        )
+        _ = withUnsafePointer(to: &tv) { ptr in
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+        _ = withUnsafePointer(to: &tv) { ptr in
+            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(socketPath.utf8CString)
+        guard bytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
+        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+            for (i, b) in bytes.enumerated() { raw[i] = UInt8(bitPattern: b) }
+        }
+        let rc = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard rc == 0 else { return nil }
+
+        guard let encoded = try? IPCFraming.encode(.getStatus) else { return nil }
+        let wroteAll = encoded.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            var sent = 0
+            while sent < raw.count {
+                let n = write(fd, base.advanced(by: sent), raw.count - sent)
+                if n <= 0 { return false }
+                sent += n
+            }
+            return true
+        }
+        guard wroteAll else { return nil }
+
+        var buf: [UInt8] = []
+        var tmp = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(fd, &tmp, tmp.count)
+            if n <= 0 { return nil }
+            buf.append(contentsOf: tmp.prefix(n))
+            guard let msg = try? IPCFraming.decode(from: &buf) else { continue }
+            if case .status(let s) = msg {
+                return s
+            }
+            return nil
+        }
+    }
+
     func startAll() {
         workQueue.async { [weak self] in
             guard let self else { return }
@@ -376,7 +458,7 @@ final class ProcessSupervisor: @unchecked Sendable {
             if self.mode == .dashboard {
                 self.dashboard.start()
             }
-            self.onStateChange()
+            self.refreshDaemonStatusSync()
         }
     }
 
@@ -397,7 +479,7 @@ final class ProcessSupervisor: @unchecked Sendable {
                 self.waitForSocket(timeout: 5.0)
                 self.runCtl(arguments: ["mode", "os"])
             }
-            self.onStateChange()
+            self.refreshDaemonStatusSync()
         }
     }
 
@@ -410,7 +492,7 @@ final class ProcessSupervisor: @unchecked Sendable {
             self.daemon.start()
             self.waitForSocket(timeout: 5.0)
             self.dashboard.restart()
-            self.onStateChange()
+            self.refreshDaemonStatusSync()
         }
     }
 
@@ -423,7 +505,7 @@ final class ProcessSupervisor: @unchecked Sendable {
             if self.mode == .dashboard {
                 self.dashboard.start()
             }
-            self.onStateChange()
+            self.refreshDaemonStatusSync()
         }
     }
 
@@ -569,6 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var supervisor: ProcessSupervisor?
     private var sigIntSource: DispatchSourceSignal?
     private var sigTermSource: DispatchSourceSignal?
+    private var screenObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let lockPath = FileManager.default.homeDirectoryForCurrentUser
@@ -590,6 +673,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         buildStatusBar()
         installSignalHandlers()
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.supervisor?.refreshDaemonStatusAsync()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    self?.supervisor?.refreshDaemonStatusAsync()
+                }
+            }
+        }
 
         _ = AXIsProcessTrustedWithOptions(nil)
         sup.startAll()
@@ -597,6 +692,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+            self.screenObserver = nil
+        }
         supervisor?.stopAllSync()
     }
 
@@ -734,19 +833,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let sup = supervisor else { return }
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let mode = sup.mode
+        let status = sup.daemonStatus
+        let displayMissing = sup.daemon.isRunning && (status != nil && status?.displayID == nil)
         let stateText: String
         switch mode {
         case .dashboard:
             if sup.daemon.isRunning && sup.dashboard.isRunning {
-                stateText = "대시보드 실행 중"
+                stateText = displayMissing ? "모니터 대기 중" : "대시보드 실행 중"
             } else if sup.daemon.isRunning {
-                stateText = "대시보드 시작 중..."
+                stateText = displayMissing ? "모니터 대기 중" : "대시보드 시작 중..."
             } else {
                 stateText = "데몬 대기 중..."
             }
         case .osExtended:
-            stateText = sup.daemon.isRunning ? "OS 확장 모드" : "데몬 대기 중..."
+            if sup.daemon.isRunning {
+                stateText = displayMissing ? "OS 확장 모드 · 모니터 대기 중" : "OS 확장 모드"
+            } else {
+                stateText = "데몬 대기 중..."
+            }
         }
+        statusItem?.button?.appearsDisabled = displayMissing
         statusHeaderItem?.title = "WisecocoBar v\(version) · \(stateText)"
         dashboardModeItem?.state = (mode == .dashboard) ? .on : .off
         osModeItem?.state = (mode == .osExtended) ? .on : .off
@@ -778,6 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        supervisor?.refreshDaemonStatusAsync()
         refreshMenuState()
     }
 

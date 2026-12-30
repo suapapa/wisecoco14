@@ -27,7 +27,8 @@ final class ExclusiveMetalSurface {
     private var textureWidth: Int = 0
     private var textureHeight: Int = 0
     private var currentDisplayID: CGDirectDisplayID?
-    private var isVisible = false
+    private(set) var isVisible = false
+    private var needsFullUpload = true
 
     init() {
         let dev = MTLCreateSystemDefaultDevice()
@@ -88,6 +89,7 @@ final class ExclusiveMetalSurface {
         }
 
         panel?.orderFrontRegardless()
+        needsFullUpload = true
         isVisible = true
         let actualFrame = panel?.frame ?? .zero
         print("[wisecoco-bard] ExclusiveMetalSurface shown on CG=\(display.boundsDescription) AppKit=\(actualFrame) scale=\(targetScreen.backingScaleFactor)")
@@ -95,8 +97,23 @@ final class ExclusiveMetalSurface {
     }
 
     func hide() {
+        let wasVisible = isVisible
         panel?.orderOut(nil)
         isVisible = false
+        currentDisplayID = nil
+        needsFullUpload = true
+        if wasVisible {
+            print("[wisecoco-bard] ExclusiveMetalSurface hidden")
+            fflush(stdout)
+        }
+    }
+
+    func showOrReposition(on display: MatchedDisplay, force: Bool = false) {
+        if !isVisible || panel == nil {
+            show(on: display)
+        } else {
+            repositionIfNeeded(on: display, force: force)
+        }
     }
 
     func repositionIfNeeded(on display: MatchedDisplay, force: Bool = false) {
@@ -117,10 +134,14 @@ final class ExclusiveMetalSurface {
             return
         }
 
-        // Self-heal if WindowServer shifted the panel between reconfiguration notifications.
-        if let displayID = currentDisplayID, let targetScreen = screen(for: displayID) {
-            reposition(on: targetScreen, force: false)
+        // Self-heal if WindowServer shifted the panel between reconfiguration notifications,
+        // and immediately hide if the target NSScreen disappeared before the callback ran.
+        guard let displayID = currentDisplayID,
+              let targetScreen = screen(for: displayID) else {
+            hide()
+            return
         }
+        reposition(on: targetScreen, force: false)
 
         // Recreate staging texture if client framebuffer dimensions changed
         if texture == nil || textureWidth != spec.width || textureHeight != spec.height {
@@ -136,13 +157,15 @@ final class ExclusiveMetalSurface {
             texture = tex
             textureWidth = spec.width
             textureHeight = spec.height
+            needsFullUpload = true
         }
 
         guard let texture else { return }
 
         let rectsToUpload: [DirtyRect]
-        if dirtyRects.isEmpty {
+        if needsFullUpload || dirtyRects.isEmpty {
             rectsToUpload = [DirtyRect(x: 0, y: 0, width: spec.width, height: spec.height)]
+            needsFullUpload = false
         } else {
             rectsToUpload = DirtyRectMerger.merge(dirtyRects, boundsWidth: spec.width, boundsHeight: spec.height)
         }
