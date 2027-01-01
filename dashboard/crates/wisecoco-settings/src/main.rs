@@ -28,12 +28,17 @@ fn parse_config_arg() -> Result<Option<PathBuf>> {
                 let raw = args.next().context("missing --config value")?;
                 config_path = PathBuf::from(raw);
             }
+            "-V" | "--version" => {
+                println!("wisecoco-settings {}", env!("WISECOCO_GIT_VERSION"));
+                return Ok(None);
+            }
             "-h" | "--help" => {
                 println!(
                     "wisecoco-settings [options]\n\
                      \n\
                      Options:\n\
                      \x20 --config <path>   YAML config path (default: ~/.config/wisecoco14/dashboard.yaml)\n\
+                     \x20 -V, --version     Show version information\n\
                      \x20 -h, --help        Show this help message"
                 );
                 return Ok(None);

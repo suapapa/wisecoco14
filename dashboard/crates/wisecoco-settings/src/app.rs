@@ -1151,6 +1151,13 @@ impl SettingsApp {
                             .text_color(muted_fg.opacity(0.8))
                             .truncate()
                             .child(short_path),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_color(muted_fg)
+                            .child(format!("버전 {}", env!("WISECOCO_GIT_VERSION"))),
                     ),
             )
     }
