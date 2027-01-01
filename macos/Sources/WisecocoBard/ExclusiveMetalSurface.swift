@@ -40,8 +40,11 @@ final class ExclusiveMetalSurface {
     func show(on display: MatchedDisplay) {
         ensureAppInitialized()
 
-        guard let targetScreen = screen(for: display.id) else {
-            print("[wisecoco-bard] ExclusiveMetalSurface: NSScreen not found for display \(display.id)")
+        guard isExternalNonMainDisplay(display.id),
+              let targetScreen = screen(for: display.id) else {
+            print("[wisecoco-bard] ExclusiveMetalSurface: display \(display.id) unavailable or main; hiding")
+            fflush(stdout)
+            hide()
             return
         }
 
@@ -85,10 +88,16 @@ final class ExclusiveMetalSurface {
             self.panel = p
             self.metalLayer = layer
         } else {
-            reposition(on: targetScreen, force: true)
+            reposition(on: targetScreen, expectedDisplayID: display.id, force: true, orderFront: false)
         }
 
         panel?.orderFrontRegardless()
+        if let actualID = screenID(of: panel?.screen), actualID != display.id {
+            print("[wisecoco-bard] ExclusiveMetalSurface: WindowServer placed panel on display \(actualID) instead of \(display.id); hiding")
+            fflush(stdout)
+            hide()
+            return
+        }
         needsFullUpload = true
         isVisible = true
         let actualFrame = panel?.frame ?? .zero
@@ -117,9 +126,14 @@ final class ExclusiveMetalSurface {
     }
 
     func repositionIfNeeded(on display: MatchedDisplay, force: Bool = false) {
+        guard isVisible else { return }
+        guard isExternalNonMainDisplay(display.id),
+              let targetScreen = screen(for: display.id) else {
+            hide()
+            return
+        }
         currentDisplayID = display.id
-        guard isVisible, let targetScreen = screen(for: display.id) else { return }
-        reposition(on: targetScreen, force: force)
+        reposition(on: targetScreen, expectedDisplayID: display.id, force: force)
     }
 
     func present(
@@ -135,13 +149,21 @@ final class ExclusiveMetalSurface {
         }
 
         // Self-heal if WindowServer shifted the panel between reconfiguration notifications,
-        // and immediately hide if the target NSScreen disappeared before the callback ran.
+        // and immediately hide if the target display went offline, became main, or lost its NSScreen.
         guard let displayID = currentDisplayID,
+              isExternalNonMainDisplay(displayID),
               let targetScreen = screen(for: displayID) else {
             hide()
             return
         }
-        reposition(on: targetScreen, force: false)
+        reposition(on: targetScreen, expectedDisplayID: displayID, force: false)
+        guard isVisible else { return }
+        if let actualID = screenID(of: panel?.screen), actualID != displayID {
+            print("[wisecoco-bard] ExclusiveMetalSurface: WindowServer placed panel on display \(actualID) instead of \(displayID); hiding")
+            fflush(stdout)
+            hide()
+            return
+        }
 
         // Recreate staging texture if client framebuffer dimensions changed
         if texture == nil || textureWidth != spec.width || textureHeight != spec.height {
@@ -225,18 +247,26 @@ final class ExclusiveMetalSurface {
         if NSApp == nil {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
-            app.finishLaunching()
         }
+    }
+
+    private func screenID(of screen: NSScreen?) -> CGDirectDisplayID? {
+        let num = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        return num?.uint32Value
+    }
+
+    private func isExternalNonMainDisplay(_ displayID: CGDirectDisplayID) -> Bool {
+        CGDisplayIsActive(displayID) != 0
+            && CGDisplayIsOnline(displayID) != 0
+            && CGDisplayIsBuiltin(displayID) == 0
+            && CGDisplayIsMain(displayID) == 0
     }
 
     private func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
-        NSScreen.screens.first { screen in
-            let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            return num?.uint32Value == displayID
-        }
+        NSScreen.screens.first { screenID(of: $0) == displayID }
     }
 
-    private func reposition(on targetScreen: NSScreen, force: Bool) {
+    private func reposition(on targetScreen: NSScreen, expectedDisplayID: CGDirectDisplayID, force: Bool, orderFront: Bool = true) {
         let targetFrame = targetScreen.frame
         let targetSize = CGRect(origin: .zero, size: targetFrame.size)
         let targetScale = targetScreen.backingScaleFactor
@@ -257,8 +287,16 @@ final class ExclusiveMetalSurface {
         metalLayer?.frame = targetSize
         metalLayer?.contentsScale = targetScale
         metalLayer?.drawableSize = targetDrawable
-        if force {
+        if force && orderFront {
             panel?.orderFrontRegardless()
+        }
+        if panel?.isVisible == true,
+           let actualID = screenID(of: panel?.screen),
+           actualID != expectedDisplayID {
+            print("[wisecoco-bard] ExclusiveMetalSurface: WindowServer placed panel on display \(actualID) instead of \(expectedDisplayID); hiding")
+            fflush(stdout)
+            hide()
+            return
         }
         print("[wisecoco-bard] ExclusiveMetalSurface repositioned -> AppKit=\(panel?.frame ?? .zero) scale=\(targetScale) force=\(force)")
         fflush(stdout)

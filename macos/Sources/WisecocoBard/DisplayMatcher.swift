@@ -21,19 +21,24 @@ public struct MatchedDisplay: Sendable, Equatable {
 public enum DisplayMatcher {
     /// Finds the target external display matching the profile's EDID or Wisecoco bar aspect ratio.
     public static func match(profile: DeviceProfile) -> MatchedDisplay? {
-        let displays = listDisplays()
+        let displays = listDisplays().filter {
+            CGDisplayIsBuiltin($0.id) == 0
+                && CGDisplayIsMain($0.id) == 0
+                && CGDisplayIsActive($0.id) != 0
+                && CGDisplayIsOnline($0.id) != 0
+        }
         guard !displays.isEmpty else { return nil }
 
-        // 1. Exact vendor + model + serial match (external only)
+        // 1. Exact vendor + model + serial match (external, non-main, active only)
         if let pv = profile.displayVendor, let pm = profile.displayModel {
             if let ps = profile.displaySerial,
                let exact = displays.first(where: {
-                   CGDisplayIsBuiltin($0.id) == 0 && $0.vendor == pv && $0.model == pm && $0.serial == ps
+                   $0.vendor == pv && $0.model == pm && $0.serial == ps
                }) {
                 return exact
             }
             if let vm = displays.first(where: {
-                CGDisplayIsBuiltin($0.id) == 0 && $0.vendor == pv && $0.model == pm
+                $0.vendor == pv && $0.model == pm
             }) {
                 return vm
             }
@@ -41,7 +46,7 @@ public enum DisplayMatcher {
 
         // 2. Match Wisecoco ultrawide bar aspect ratio (> 2.8:1)
         if let bar = displays.first(where: {
-            CGDisplayIsBuiltin($0.id) == 0 && $0.bounds.height > 0 && ($0.bounds.width / $0.bounds.height) > 2.8
+            $0.bounds.height > 0 && ($0.bounds.width / $0.bounds.height) > 2.8
         }) {
             return bar
         }

@@ -4,8 +4,45 @@ import CoreGraphics
 import Foundation
 import TouchCore
 
+@MainActor
+final class DaemonAppDelegate: NSObject, NSApplicationDelegate {
+    let controller: DaemonController
+    private var sigInt: DispatchSourceSignal?
+    private var sigTerm: DispatchSourceSignal?
+
+    init(controller: DaemonController) {
+        self.controller = controller
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        controller.start()
+
+        // Clean shutdown on SIGINT / SIGTERM
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+        let sigIntSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        let sigTermSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        let shutdown: () -> Void = { [weak self] in
+            print("[wisecoco-bard] Shutting down cleanly...")
+            self?.controller.stop()
+            exit(0)
+        }
+        sigIntSource.setEventHandler(handler: shutdown)
+        sigTermSource.setEventHandler(handler: shutdown)
+        sigIntSource.resume()
+        sigTermSource.resume()
+        self.sigInt = sigIntSource
+        self.sigTerm = sigTermSource
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller.stop()
+    }
+}
+
 @main
 struct WisecocoBardMain {
+    @MainActor
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         let seize = args.contains("--seize")
@@ -27,24 +64,14 @@ struct WisecocoBardMain {
             logRaw: logRaw,
             initialModeOverride: startInFB ? .exclusiveFB : nil
         )
-        controller.start()
 
-        // Clean shutdown on SIGINT / SIGTERM
-        signal(SIGINT, SIG_IGN)
-        signal(SIGTERM, SIG_IGN)
-        let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-        let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        let shutdown: () -> Void = {
-            print("[wisecoco-bard] Shutting down cleanly...")
-            controller.stop()
-            exit(0)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let delegate = DaemonAppDelegate(controller: controller)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) {
+            app.run()
         }
-        sigInt.setEventHandler(handler: shutdown)
-        sigTerm.setEventHandler(handler: shutdown)
-        sigInt.resume()
-        sigTerm.resume()
-
-        CFRunLoopRun()
     }
 
     static func parseValue(_ args: [String], flag: String) -> String? {
@@ -72,7 +99,13 @@ final class DaemonController: @unchecked Sendable {
     private var isScreenLocked = false
     private var isSystemAsleep = false
     private var isRearrangingDisplay = false
+    private var hadHIDDevice = false
+    private var hidDisconnectGuardUntil: Date?
     private var reconfigRegistered = false
+
+    private var isHIDDisconnectGuarded: Bool {
+        hidDisconnectGuardUntil.map { Date() < $0 } ?? false
+    }
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var pendingWorkItems: [DispatchWorkItem] = []
     private var displaySettleWorkItem: DispatchWorkItem?
@@ -80,7 +113,6 @@ final class DaemonController: @unchecked Sendable {
 
     private static let displayReconfigCallback: CGDisplayReconfigurationCallBack = { display, flags, userInfo in
         guard let userInfo else { return }
-        if flags.contains(.beginConfigurationFlag) { return }
         let controller = Unmanaged<DaemonController>.fromOpaque(userInfo).takeUnretainedValue()
         DispatchQueue.main.async {
             controller.handleDisplayReconfig(displayID: display, flags: flags)
@@ -155,6 +187,8 @@ final class DaemonController: @unchecked Sendable {
             self.status.state = state
             self.status.lastError = err
             if let info {
+                self.hadHIDDevice = true
+                self.hidDisconnectGuardUntil = nil
                 self.status.deviceVIDPID = String(format: "%04x:%04x", info.vendorID, info.productID)
                 self.status.deviceProduct = info.product
                 self.profile = self.profileStore.findProfile(
@@ -162,11 +196,28 @@ final class DaemonController: @unchecked Sendable {
                     productID: info.productID,
                     serial: info.serial
                 )
-                self.refreshDisplay()
+                self.refreshDisplay(forceReposition: true, ensureIsolated: self.status.mode == .exclusiveFB)
             } else {
+                let wasConnected = self.hadHIDDevice
+                self.hadHIDDevice = false
                 self.status.deviceVIDPID = nil
                 self.status.deviceProduct = nil
-                self.refreshDisplay()
+                if wasConnected && self.status.mode == .exclusiveFB {
+                    self.hidDisconnectGuardUntil = Date().addingTimeInterval(1.6)
+                    print("[wisecoco-bard] HID disconnected in exclusive_fb; hiding ExclusiveMetalSurface proactively")
+                    fflush(stdout)
+                    MainActor.assumeIsolated {
+                        self.exclusiveSurface?.hide()
+                    }
+                    self.pointerGuard.setSuspended(true)
+                    self.status.surfaceActive = false
+                    // Re-check after the guard expires in case only the USB touch cable was unplugged while HDMI stayed alive.
+                    self.scheduleDelayed(1.7) { [weak self] in
+                        self?.refreshDisplay(forceReposition: true, ensureIsolated: true)
+                    }
+                } else {
+                    self.refreshDisplay()
+                }
             }
             print("[wisecoco-bard] state=\(state.rawValue) dev=\(self.status.deviceVIDPID ?? "none") display=\(self.status.displayBounds ?? "none")\(err.map { " err=\($0)" } ?? "")")
             fflush(stdout)
@@ -335,9 +386,25 @@ final class DaemonController: @unchecked Sendable {
     }
 
     private func handleDisplayReconfig(displayID: CGDirectDisplayID, flags: CGDisplayChangeSummaryFlags) {
+        if flags.contains(.beginConfigurationFlag) {
+            if !isRearrangingDisplay,
+               displayID == currentDisplay?.id,
+               status.mode == .exclusiveFB,
+               (MainActor.assumeIsolated { exclusiveSurface?.isVisible ?? false }) {
+                print("[wisecoco-bard] target display \(displayID) beginConfiguration; hiding ExclusiveMetalSurface proactively")
+                fflush(stdout)
+                MainActor.assumeIsolated {
+                    exclusiveSurface?.hide()
+                }
+                pointerGuard.setSuspended(true)
+                status.surfaceActive = false
+            }
+            return
+        }
+
         if (flags.contains(.removeFlag) || flags.contains(.disabledFlag)),
            displayID == currentDisplay?.id {
-            print("[wisecoco-bard] target display \(displayID) removed/disabled; hiding ExclusiveMetalSurface immediately")
+            print("[wisecoco-bard] target display \(displayID) removed/disabled (flags=0x\(String(flags.rawValue, radix: 16))); hiding ExclusiveMetalSurface immediately")
             fflush(stdout)
             MainActor.assumeIsolated {
                 exclusiveSurface?.hide()
@@ -347,6 +414,13 @@ final class DaemonController: @unchecked Sendable {
             status.displayID = nil
             status.displayBounds = nil
             status.surfaceActive = false
+        } else if displayID == currentDisplay?.id
+            || flags.contains(.removeFlag)
+            || flags.contains(.addFlag)
+            || flags.contains(.disabledFlag)
+            || flags.contains(.enabledFlag) {
+            print("[wisecoco-bard] cg_reconfig display=\(displayID) flags=0x\(String(flags.rawValue, radix: 16)) current=\(currentDisplay?.id.description ?? "none")")
+            fflush(stdout)
         }
         handleDisplayChange(reason: "cg_reconfig")
     }
@@ -404,6 +478,7 @@ final class DaemonController: @unchecked Sendable {
               let display = currentDisplay,
               !isScreenLocked,
               !isSystemAsleep,
+              !isHIDDisconnectGuarded,
               !display.isAsleep else {
             return false
         }
@@ -414,15 +489,21 @@ final class DaemonController: @unchecked Sendable {
 
     private func refreshDisplay(forceReposition: Bool = false, ensureIsolated: Bool = false) {
         let prevBounds = currentDisplay?.bounds
+        let hidGuarded = isHIDDisconnectGuarded
         var matched = DisplayMatcher.match(profile: profile)
-        if status.mode == .exclusiveFB, ensureIsolated, let d = matched, !isScreenLocked && !isSystemAsleep && !d.isAsleep {
+        if status.mode == .exclusiveFB, ensureIsolated, !hidGuarded, let d = matched, !isScreenLocked && !isSystemAsleep && !d.isAsleep {
             matched = isolateDisplayIfNeeded(d)
         }
         currentDisplay = matched
         status.displayID = currentDisplay?.id
         status.displayBounds = currentDisplay?.boundsDescription
         if status.mode == .exclusiveFB {
-            if let display = currentDisplay {
+            if hidGuarded {
+                MainActor.assumeIsolated {
+                    exclusiveSurface?.hide()
+                }
+                pointerGuard.setSuspended(true)
+            } else if let display = currentDisplay {
                 let canPresent = !isScreenLocked && !isSystemAsleep && !display.isAsleep
                 MainActor.assumeIsolated {
                     if canPresent {
@@ -451,6 +532,7 @@ final class DaemonController: @unchecked Sendable {
     }
 
     private func applyModeSideEffects() {
+        hidDisconnectGuardUntil = nil
         refreshDisplay(forceReposition: true, ensureIsolated: status.mode == .exclusiveFB)
         if status.mode == .exclusiveFB, let display = currentDisplay {
             let canGuard = !isScreenLocked && !isSystemAsleep && !display.isAsleep
@@ -563,6 +645,7 @@ final class DaemonController: @unchecked Sendable {
                let display = currentDisplay,
                !isScreenLocked,
                !isSystemAsleep,
+               !isHIDDisconnectGuarded,
                !display.isAsleep {
                 presented = MainActor.assumeIsolated {
                     guard let surface = exclusiveSurface, surface.isVisible else { return false }
